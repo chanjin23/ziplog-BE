@@ -1,0 +1,64 @@
+# CLAUDE.md
+
+서울 아파트 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API(매매·전월세)를 **원천(raw) → 정제(core) → 집계(mart)** 3계층으로 적재한다.
+
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V13). 수집 배치(Spring Batch)·API 는 미구현
+- 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), PostgreSQL 17, Flyway
+- 설계 문서: `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / ERD: `docs/erd/README.md` / 실행 가이드: `README.md`
+
+## 명령어
+
+```bash
+docker compose up -d                                              # PostgreSQL → localhost:5434 (ziplog/ziplog/ziplog)
+./gradlew bootRun --args='--spring.main.web-application-type=none' # 마이그레이션만 적용하고 종료
+./gradlew bootRun                                                 # 앱 실행 (Windows: .\gradlew.bat)
+docker exec -it ziplog-db psql -U ziplog -d ziplog                # DB 접속
+python scripts/gen_erd.py                                         # docs/erd 재생성 (DB 기동 + 마이그레이션 적용 상태)
+```
+
+- 5432·5433·15432 는 이 PC 의 다른 프로젝트가 사용 중이라 **5434** 를 쓴다
+- 환경 변수는 `.env` (`.env.sample` 복사). `spring.config.import` 로 앱이 읽는다
+
+## 데이터 구조
+
+| 계층 | 테이블 | 비고 |
+|---|---|---|
+| `raw` | `collect_job` | 수집 단위 `(api_type, lawd_cd, deal_ymd)` 로그. 1 job = 1 스냅샷, append-only |
+| `raw` | `molit_apt_trade_raw`, `molit_apt_rent_raw` | API 필드 1:1, 전부 VARCHAR, 받은 값 그대로 |
+| `core` | `legal_dong`, `region` | 전국 법정동 마스터(CSV seed) / 수집 대상 서울 25개 구 |
+| `core` | `apt_complex`, `apt_trade`, `apt_rent` | 단지 자연키 `(sgg_cd, umd_nm, jibun, apt_nm)`, 거래는 `(구, 월)` 단위 delete→insert 교체 |
+| `mart` | `trade_monthly_*`, `rent_monthly_*` | 시군구 / 법정동(`bjd_cd`) / 단지×면적대. 해제 거래 제외, 전월세는 `rent_type` 분리 |
+
+## DB 규칙
+
+- **커밋된 마이그레이션 파일은 수정하지 않는다.** 변경은 새 버전 `V{n}__{설명}.sql` 로 추가. (커밋 전 로컬 파일만 수정 가능, 이 경우 DB 초기화 필요)
+- **모든 테이블·컬럼에 한글 `COMMENT`** 를 마이그레이션 하단 `-- ===== 한글 주석 =====` 구역에 작성. raw 컬럼은 `[API필드명] 의미` 형식
+- 원천 테이블명은 `raw.{출처기관}_{데이터}_raw` (예: 국토교통부 → `molit_`), 컬럼은 API 필드의 snake_case, 타입은 길이 없는 `VARCHAR`
+- 식별자는 snake_case. 금액 `BIGINT`(만원), 면적 `NUMERIC(8,2)`, 날짜 `DATE`, 시각 `TIMESTAMPTZ`
+- raw 테이블은 쓰기 위주 → 인덱스는 `UNIQUE (collect_job_id, item_no)` 하나만
+- 법정동 연간 갱신은 새 버전 마이그레이션으로 upsert, 사라진 코드는 삭제하지 말고 `is_active=false`
+- JPA 는 `ddl-auto: validate`. 스키마는 Flyway 만 변경한다
+- **스키마를 바꾸면 같은 작업에서** SDD(`docs/sdd/001-db-modeling.md`) 해당 절과 결정 표를 갱신하고 `python scripts/gen_erd.py` 로 ERD 를 재생성한다
+
+## 공공데이터 API 주의점
+
+- 매매 `https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`, 전월세 `.../RTMSDataSvcAptRent/getRTMSDataSvcAptRent`. 파라미터 `serviceKey, LAWD_CD(구 5자리), DEAL_YMD(YYYYMM), pageNo, numOfRows`. 응답 XML
+- `.env` 키는 **Encoding 키**. 쿼리스트링에 **다시 인코딩하지 말고** 그대로 붙인다 (재인코딩 시 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)
+- `numOfRows=1000` + `totalCount` 기준 페이지 반복. `item_no = (pageNo-1)*numOfRows + 페이지 내 순번`
+- 빈 값은 공백 한 칸 `" "`, 금액은 `"82,500"` (콤마 포함, 만원), 날짜는 `yy.MM.dd`, 계약기간은 `yy.MM~yy.MM` 또는 `~yy.MM`
+- 매매 응답에는 `aptSeq`·법정동코드가 없다 → 법정동은 `(sggCd, umdNm)` 으로 `core.legal_dong` 매칭
+- 제공 시작월: 매매 2006-01, 전월세 2011-01. 일일 트래픽 API 당 10,000건
+
+## Git
+
+- `main` 에 직접 커밋하지 않는다. `feat/…`, `fix/…`, `docs/…`, `chore/…` 브랜치에서 작업
+- 커밋 메시지: `type: 한글 요약` (`feat` / `fix` / `docs` / `chore`), 본문에 변경 요점
+- PR 은 `gh pr create --base main` 으로 만들고 **merge commit** (`gh pr merge --merge`) 으로 머지
+- **커밋·푸시·PR 은 요청받았을 때만** 한다
+- `.env` 는 절대 커밋하지 않는다
+
+## 먼저 확인받을 작업
+
+- 공공데이터 API **대량 호출** (대략 100회 이상, 예: 25개 구 × 여러 달)
+- 로컬 DB 초기화 `docker compose down -v` (적재 데이터 전부 삭제)
+- `.env` 수정
