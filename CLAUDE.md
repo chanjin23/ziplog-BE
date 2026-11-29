@@ -40,6 +40,20 @@ python scripts/gen_erd.py                                         # docs/erd 재
 - JPA 는 `ddl-auto: validate`. 스키마는 Flyway 만 변경한다
 - **스키마를 바꾸면 같은 작업에서** SDD(`docs/sdd/001-db-modeling.md`) 해당 절과 결정 표를 갱신하고 `python scripts/gen_erd.py` 로 ERD 를 재생성한다
 
+## 코드 규칙
+
+상세 규칙과 예시는 [`docs/conventions/coding-style.md`](docs/conventions/coding-style.md). 핵심:
+
+- 패키지는 도메인별 `com.ziplog.{region|complex|trade|rent|collect|common}` → 내부 `controller/dto/entity/mapper/repository/service`
+- 생성자 주입(`@RequiredArgsConstructor` + `private final`), `@Setter` 금지. 서비스는 인터페이스 없이 클래스 하나
+- 엔티티: `@Getter @Builder @NoArgsConstructor(access = PROTECTED)`, `@Table(schema = …)` 명시, `columnDefinition` 등 DDL 속성 금지, 연관관계 `LAZY`
+- DTO 는 Lombok 클래스 (`{Domain}{Action}RequestDto`, `{Domain}ResponseDto`). 엔티티 → DTO 는 MapStruct `toResponse`
+- 예외는 `GlobalException(ErrorCode)` 하나. 코드 형식 `{DOMAIN}-{3자리}`, 메시지는 한글
+- 컨트롤러는 `/api/{복수형}`, `ResponseEntity<T>` 반환, 엔드포인트마다 한글 주석 한 줄
+- 조회 `@Transactional(readOnly = true)`, 쓰기 `@Transactional`. SQL 은 텍스트 블록, 대량 SQL 은 `{Domain}Sql` 상수 클래스
+- 수집은 Spring Batch + `RestClient` + `JdbcTemplate.batchUpdate`. 로깅 AOP 는 controller·service 만 (collect 제외), 로그는 `{}` 플레이스홀더
+- 테스트: JUnit5 + Mockito + AssertJ, `@DisplayName("기능 : 성공")`, `// given // when // then`. SQL·배치는 실제 PostgreSQL 통합 테스트
+
 ## 공공데이터 API 주의점
 
 - 매매 `https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`, 전월세 `.../RTMSDataSvcAptRent/getRTMSDataSvcAptRent`. 파라미터 `serviceKey, LAWD_CD(구 5자리), DEAL_YMD(YYYYMM), pageNo, numOfRows`. 응답 XML
@@ -51,8 +65,9 @@ python scripts/gen_erd.py                                         # docs/erd 재
 
 ## Git
 
-- `main` 에 직접 커밋하지 않는다. `feat/…`, `fix/…`, `docs/…`, `chore/…` 브랜치에서 작업
-- 커밋 메시지: `type: 한글 요약` (`feat` / `fix` / `docs` / `chore`), 본문에 변경 요점
+- `main` 에 직접 커밋하지 않는다. `feat/…`, `fix/…`, `docs/…`, `chore/…` 브랜치에서 작업 (이슈가 있으면 `feat/#12-설명`)
+- 커밋 메시지: `type: 한글 요약` (`feat` / `fix` / `docs` / `chore` / `refactor` / `test`), 이슈가 있으면 `type: #12 한글 요약`. 본문에 변경 요점
+- PR 본문은 `.github/PULL_REQUEST_TEMPLATE.md` 형식을 따른다. PR 마다 CI(`.github/workflows/pull-request.yml`)가 PostgreSQL 을 띄워 `./gradlew build` 를 돌린다
 - PR 은 `gh pr create --base main` 으로 만들고 **merge commit** (`gh pr merge --merge`) 으로 머지
 - **커밋·푸시·PR 은 요청받았을 때만** 한다
 - `.env` 는 절대 커밋하지 않는다
