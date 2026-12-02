@@ -128,7 +128,8 @@ ziplog-BE
 ├── .env                                 # 인증키 (직접 생성, 커밋 제외)
 ├── docs
 │   ├── sdd/001-db-modeling.md           # DB 설계 문서
-│   └── erd/                             # Mermaid ERD
+│   └── erd/                             # Mermaid ERD (scripts/gen_erd.py 로 생성)
+├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
 └── src/main/resources
     ├── application.yaml
     └── db/migration/V1__ ~ V13__*.sql   # Flyway 마이그레이션
