@@ -73,13 +73,13 @@ flowchart LR
 
 ```mermaid
 sequenceDiagram
-    participant FE as FE / 정기 스케줄
+    participant FE as 관리자 (API 호출)
     participant API as ziplog-api
     participant DB as PostgreSQL
     participant B as ziplog-batch
 
     alt 수동 재수집
-        FE->>API: POST /api/collect-requests
+        FE->>API: POST /api/admin/collect-requests
         API->>DB: INSERT 요청 (PENDING)
     else 정기 수집
         B->>DB: @Scheduled — INSERT 시스템 요청 (PENDING)
@@ -90,10 +90,11 @@ sequenceDiagram
         B->>B: Job 실행 (raw → core → mart)
         B->>DB: UPDATE status='DONE' / 'FAILED' + batch_job_execution_id
     end
-    FE->>API: GET /api/collect-requests/{id}
+    FE->>API: GET /api/admin/collect-requests/{id}
     API->>DB: SELECT 상태
 ```
 
+- 수동 재수집 API 는 인증과 함께 **2차 개발**이다 (`docs/API.md` §6, PRD §10). 그 전까지는 one-shot 실행으로 대신한다.
 - 운영자가 서버에서 직접 실행하는 one-shot 수집(예: `docker compose run …`)은 허용한다. 다만 **API 가 이를 호출하지는 않는다.**
 
 ### 1.4 검토한 대안
