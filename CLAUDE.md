@@ -4,7 +4,7 @@
 
 - 현재 단계: **DB 모델링 완료** (Flyway V1~V13). 수집 배치(Spring Batch)·API 는 미구현
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), PostgreSQL 17, Flyway
-- 설계 문서: `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / ERD: `docs/erd/README.md` / 실행 가이드: `README.md`
+- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
 ## 명령어
 
@@ -67,10 +67,22 @@ python scripts/gen_erd.py                                         # docs/erd 재
 
 - `main` 에 직접 커밋하지 않는다. `feat/…`, `fix/…`, `docs/…`, `chore/…` 브랜치에서 작업 (이슈가 있으면 `feat/#12-설명`)
 - 커밋 메시지: `type: 한글 요약` (`feat` / `fix` / `docs` / `chore` / `refactor` / `test`), 이슈가 있으면 `type: #12 한글 요약`. 본문에 변경 요점
-- PR 본문은 `.github/PULL_REQUEST_TEMPLATE.md` 형식을 따른다. PR 마다 CI(`.github/workflows/pull-request.yml`)가 PostgreSQL 을 띄워 `./gradlew build` 를 돌린다
-- PR 은 `gh pr create --base main` 으로 만들고 **merge commit** (`gh pr merge --merge`) 으로 머지
-- **커밋·푸시·PR 은 요청받았을 때만** 한다
+- 혼자 쓰는 레포라 **PR 은 만들지 않는다.** 작업 브랜치를 로컬 `main` 에 `git merge --no-ff` (merge commit) 로 머지한 뒤 `git push origin main`, 머지한 브랜치는 삭제
+- PR 이 없으므로 CI 가 돌지 않는다 → 머지 전에 로컬에서 검증 체크(`./gradlew build`)를 한다
+- **커밋·머지·푸시는 요청받았을 때만** 한다
 - `.env` 는 절대 커밋하지 않는다
+
+## 콜드스타트 (새 세션·`/clear` 직후)
+
+1. `git status` 로 브랜치 확인. `main` 이면 작업 브랜치부터 만든다
+2. 작업과 관련된 문서만 읽는다: DB → SDD, API → `docs/API.md`, 구조 → `docs/TRD.md`, 요구사항 → `docs/PRD.md`
+3. DB 가 필요한 작업이면 `docker ps` 로 `ziplog-db` 기동 확인
+
+## 검증 체크 (완료 보고 전)
+
+- 직접 실행해서 확인한다. 최소 `./gradlew build` 통과, 스키마 변경 시 마이그레이션 적용 후 `psql` 로 결과 조회
+- 보고에 실행한 명령과 결과를 적고, 확인하지 못한 것은 "미검증"으로 밝힌다
+- 통과시키려고 테스트를 고치거나 건너뛰지 않는다
 
 ## 먼저 확인받을 작업
 
