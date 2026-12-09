@@ -52,11 +52,11 @@ flowchart LR
 | A6 | 요청 상태는 `PENDING → RUNNING → DONE / FAILED`. 폴링은 **1분 주기**, 가져올 때 `SELECT … FOR UPDATE SKIP LOCKED` | 수집은 수 분 단위라 1분 지연은 무의미하다. batch 가 여러 대가 되어도 같은 요청을 중복으로 가져가지 않는다 |
 | A7 | 모듈은 **`ziplog-db` / `ziplog-api` / `ziplog-batch`** 세 개. `common` 모듈은 **미리 만들지 않는다** | batch 는 SQL(`JdbcTemplate`)로 쓰고 API 는 JPA 로 읽어 공유할 엔티티가 거의 없다. 미리 만든 공통 모듈은 두 앱을 다시 묶는다. 실제 중복이 생기면 그때 추출한다 |
 | A8 | JPA 엔티티는 **`ziplog-api` 에만** 둔다 | batch 는 대량 쓰기라 SQL·`JdbcTemplate.batchUpdate` 를 쓴다 (컨벤션 문서와 동일) |
-| A9 | 마이그레이션 SQL 은 `ziplog-db` 에 두고 두 앱이 클래스패스로 포함한다. **`migrate` 실행은 batch 만** 한다. API 는 `spring.flyway.enabled=false` + JPA `ddl-auto: validate` | 데이터의 주인이 batch 이고 Spring Batch 메타 테이블(SDD D11)도 batch 만 쓴다. 실행 주체가 하나여야 기동 순서가 명확하다 |
+| A9 | 마이그레이션 SQL 은 `ziplog-db` 에 두고 두 앱이 클래스패스로 포함한다. **`migrate` 실행은 batch 만** 한다. API 는 `spring.flyway.enabled=false` + JPA `ddl-auto: validate`. 단 api **테스트 설정에서만** migrate 를 켜서 빈 DB(CI)에서도 api 테스트가 단독으로 돈다 | 데이터의 주인이 batch 이고 Spring Batch 메타 테이블(SDD D11)도 batch 만 쓴다. 실행 주체가 하나여야 기동 순서가 명확하다 |
 | A10 | batch 는 **상주 프로세스**. `@Scheduled` 두 개를 둔다: ① 정기 수집 — 요청 테이블에 시스템 요청 INSERT 만 한다 ② 폴링 — 1분마다 PENDING 요청을 꺼내 Job 을 실행한다 | 수동·정기 수집의 **실행 경로가 하나**로 합쳐져 이력·중복 방지가 같은 방식으로 된다. 배치 인스턴스가 1대인 동안 외부 cron·Quartz·ShedLock 은 쓰지 않는다 |
 | A11 | batch 는 비즈니스 API 없이 **actuator(health, metrics)만** 연다. 외부 포트는 노출하지 않는다 | 상주 프로세스 생존 확인이 필요하다. compose `depends_on: condition: service_healthy` 로 "batch migrate 완료 → API 기동" 순서를 보장한다 |
 | A12 | 패키지 루트를 모듈별로 나눈다: `com.ziplog.api.{region\|complex\|trade\|rent\|common}`, `com.ziplog.batch.{collect\|common}`. 로깅 AOP 는 **api 모듈에만** 둔다 | 모듈 간 컴포넌트 스캔이 섞이는 사고를 구조적으로 막는다. 기존 "collect 패키지는 AOP 제외" 규칙이 모듈 경계로 단순해진다 |
-| A13 | `.env` 는 **루트 1개**. DB 접속 정보는 두 앱이 함께 쓰고, 공공데이터 인증키(`DATA_GO_KR_APT_*_SERVICE_KEY`)는 batch 만 읽는다 | 로컬 설정을 한 곳에서 관리한다 |
+| A13 | `.env` 는 **루트 1개**. DB 접속 정보는 두 앱이 함께 쓰고, 공공데이터 인증키(`DATA_GO_KR_APT_*_SERVICE_KEY`)는 batch 만 읽는다. 두 앱의 `bootRun` 작업 디렉터리를 레포 루트로 고정해 상대 경로 `.env` 를 읽는다 | 로컬 설정을 한 곳에서 관리한다 |
 | A14 | 로컬 `compose.yaml` 은 지금처럼 **DB 만** 띄운다. 앱은 `./gradlew :ziplog-batch:bootRun`, `./gradlew :ziplog-api:bootRun` 으로 실행한다. 앱 컨테이너 정의는 배포 TRD 에서 추가한다 | 로컬 개발은 IDE 실행·디버깅이 편한 쪽을 택한다 |
 | A15 | CI 는 지금처럼 **`./gradlew build` 하나로 전체 모듈**을 빌드한다. 모듈별 경로 필터는 빌드가 느려질 때 도입한다 | 현재 규모에서 CI 를 모듈별로 나누면 관리 부담만 는다 |
 | A16 | 멀티모듈 전환은 **배치 구현 전에**, `chore/multi-module` 브랜치에서 **구조 이동만 담은 PR** 로 한다 (`git mv` 로 이력 보존, 기능 변경 없음) | 구조 이동과 기능 구현이 한 PR 에 섞이면 diff 를 리뷰할 수 없다 |
@@ -128,7 +128,7 @@ API 가 `JobLauncher` 로 Job 을 직접 실행하는 방식도 기각한다. �
 | 정기 수집 대상 범위(최근 N개월)와 실행 시각 | SDD 002 (배치 설계) |
 | API·batch 앱 컨테이너 정의, 배포 절차 | 배포 TRD |
 
-### 1.6 후속 반영 (A16 의 전환 PR 에서 함께 처리)
+### 1.6 후속 반영 (A16 의 전환 PR 에서 함께 처리 — 반영 완료)
 
 - `CLAUDE.md`: 명령어(`:모듈:bootRun`), 모듈 표, 패키지 규칙 갱신
 - `docs/conventions/coding-style.md`: 패키지 루트(A12), 로깅 AOP 적용 범위 문구 갱신

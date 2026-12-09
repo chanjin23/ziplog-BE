@@ -3,7 +3,7 @@
 서울 아파트 실거래가 분석 서비스 백엔드.
 국토교통부 실거래가 Open API(매매·전월세)를 수집해 **원천(raw) → 정제(core) → 집계(mart)** 3계층으로 적재한다.
 
-> 현재 단계: **DB 모델링 완료** (Flyway V1~V13). 수집 배치·API 는 아직 구현 전이라, 앱을 실행하면 스키마와 기준정보(법정동·수집 대상 구)만 생성된다.
+> 현재 단계: **DB 모델링 완료** (Flyway V1~V13), Gradle 멀티모듈(`ziplog-db / api / batch`). 수집 배치·API 는 아직 구현 전이라, batch 앱을 실행하면 스키마와 기준정보(법정동·수집 대상 구)만 생성된다.
 
 ## 기술 스택
 
@@ -54,27 +54,27 @@ docker compose up -d
 - PostgreSQL 17 컨테이너 `ziplog-db` 가 **`localhost:5434`** 로 뜬다 (5432 는 다른 프로젝트와 충돌을 피하려고 사용 안 함)
 - DB / 계정 / 비밀번호: `ziplog` / `ziplog` / `ziplog`
 
-### 3. 애플리케이션 실행 (Flyway 마이그레이션 자동 적용)
+### 3. 애플리케이션 실행
+
+실행 앱은 두 개다. **마이그레이션은 batch 만 적용**하므로 batch 를 먼저 실행한다.
 
 ```bash
-# macOS / Linux / Git Bash
-./gradlew bootRun
+# 1) batch: Flyway 마이그레이션 적용 후 종료 (수집 스케줄러 구현 전까지)
+./gradlew :ziplog-batch:bootRun
 
-# Windows PowerShell / CMD
-.\gradlew.bat bootRun
+# 2) api: 조회 API (localhost:8080). 마이그레이션은 하지 않고 JPA validate 만
+./gradlew :ziplog-api:bootRun
+
+# Windows PowerShell / CMD 는 ./gradlew 대신 .\gradlew.bat
 ```
 
-기동 로그에 아래가 보이면 성공:
+batch 기동 로그에 아래가 보이면 성공 (이미 적용된 DB 면 `Schema "public" is up to date`):
 
 ```
 Successfully applied 13 migrations to schema "public", now at version v13
 ```
 
-웹 서버 없이 **마이그레이션만 적용하고 종료**하려면:
-
-```bash
-./gradlew bootRun --args='--spring.main.web-application-type=none'
-```
+두 앱 모두 레포 루트의 `.env` 를 읽는다 (`bootRun` 작업 디렉터리가 루트로 고정돼 있다).
 
 ### 4. 확인
 
@@ -102,7 +102,7 @@ IntelliJ Database 탭에서 `localhost:5434 / ziplog` 로 연결하면 컬럼 �
 ```bash
 docker compose down -v   # 볼륨까지 삭제
 docker compose up -d
-./gradlew bootRun        # V1~V13 다시 적용
+./gradlew :ziplog-batch:bootRun   # V1~V13 다시 적용
 ```
 
 ## 데이터 구조
@@ -130,10 +130,15 @@ ziplog-BE
 │   ├── sdd/001-db-modeling.md           # DB 설계 문서
 │   └── erd/                             # Mermaid ERD (scripts/gen_erd.py 로 생성)
 ├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
-└── src/main/resources
-    ├── application.yaml
-    └── db/migration/V1__ ~ V13__*.sql   # Flyway 마이그레이션
+├── ziplog-db                            # Flyway 마이그레이션 SQL 만 (실행 코드 없음)
+│   └── src/main/resources/db/migration/V1__ ~ V13__*.sql
+├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함
+│   └── src/main/java/com/ziplog/api
+└── ziplog-batch                         # 실행 앱: 수집·정제·집계 (Spring Batch), migrate 실행
+    └── src/main/java/com/ziplog/batch
 ```
+
+모듈 구성 근거는 [docs/TRD.md](docs/TRD.md) §1.
 
 ## 마이그레이션 규칙
 
@@ -149,4 +154,5 @@ ziplog-BE
 | `Connection refused ... 5434` | Docker Desktop 또는 `ziplog-db` 컨테이너가 꺼져 있음 → `docker compose up -d` |
 | `Port 5434 is already allocated` | 다른 컨테이너가 사용 중 → `compose.yaml` 포트와 `DB_URL` 을 함께 변경 |
 | `Validate failed: Migration checksum mismatch` | 이미 적용된 마이그레이션 파일이 수정됨 → 로컬이면 [DB 초기화](#db-초기화-데이터까지-모두-삭제), 아니면 수정 되돌리고 새 버전으로 추가 |
-| `Port 8080 was already in use` | 다른 앱이 8080 사용 중 → `--args='--server.port=8081'` |
+| `Port 8080 was already in use` | 다른 앱이 8080 사용 중 → `./gradlew :ziplog-api:bootRun --args='--server.port=8081'` |
+| api 기동 시 `Schema-validation: missing table` | 마이그레이션이 안 된 DB → `./gradlew :ziplog-batch:bootRun` 먼저 실행 |

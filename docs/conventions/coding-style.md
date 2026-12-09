@@ -5,21 +5,24 @@
 
 ## 1. 패키지 구조
 
-도메인별로 나누고, 각 도메인 아래는 계층별로 나눈다. 여러 도메인이 함께 쓰는 것은 `common` 에 둔다.
+**[변경]** 패키지 루트를 모듈별로 나눈다 (TRD A12). 모듈 안에서는 도메인별로 나누고, 각 도메인 아래는 계층별로 나눈다. 같은 모듈의 여러 도메인이 함께 쓰는 것은 그 모듈의 `common` 에 둔다. 모듈을 가로지르는 공통 모듈은 만들지 않는다 (TRD A7).
 
 ```
-com.ziplog
+com.ziplog.api                 # ziplog-api 모듈
 ├── region       # legal_dong, region
 ├── complex      # apt_complex
 ├── trade        # apt_trade, trade mart
 ├── rent         # apt_rent, rent mart
-├── collect      # 수집 배치: molit API 호출, raw 적재, core·mart 반영
 └── common
     ├── aop
     ├── config
     ├── converter
     ├── exception
     └── util
+
+com.ziplog.batch               # ziplog-batch 모듈
+├── collect      # 수집 배치: molit API 호출, raw 적재, core·mart 반영
+└── common
 ```
 
 도메인 내부: `controller / dto / entity / mapper / repository / service` (필요한 것만 만든다). 검증 헬퍼는 `utils/XxxValidate`.
@@ -272,10 +275,10 @@ CampingOn 의 `public_data` 수집 구조를 Spring Batch 로 옮긴다.
 
 - 메시지는 플레이스홀더 `{}` 사용. 문자열 `+` 연결 금지
 - 레벨: 정상 흐름 요약 `info`, 상세 추적 `debug`, 복구 가능한 이상 `warn`, 실패 `error` (예외 객체를 마지막 인자로)
-- **[변경]** 전역 로깅 AOP 는 `controller`, `service` 패키지에만 적용한다. `collect`(배치)는 수만 건을 처리하므로 제외하고 Step 단위 건수만 남긴다
+- **[변경]** 전역 로깅 AOP 는 **`ziplog-api` 모듈에만** 두고 `controller`, `service` 패키지에만 적용한다. batch 는 수만 건을 처리하므로 AOP 없이 Step 단위 건수만 남긴다 (TRD A12)
 
 ```java
-@Pointcut("execution(* com.ziplog..controller..*(..)) || execution(* com.ziplog..service..*(..))")
+@Pointcut("execution(* com.ziplog.api..controller..*(..)) || execution(* com.ziplog.api..service..*(..))")
 private void applicationLayer() {
 }
 ```

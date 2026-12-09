@@ -109,7 +109,7 @@
 | D8 | 단지 마스터 `core.apt_complex` 자연키 = `(sgg_cd, umd_nm, jibun, apt_nm)`, `apt_seq` 는 nullable 보조키 | 매매에 aptSeq 없음. 전월세는 aptSeq 로 보강 |
 | D9 | mart 는 영향받은 `(sgg_cd, deal_ym)` 단위 **delete → insert 재계산** | core 교체 단위와 일치, 증분 로직 불필요 |
 | D10 | `core.region` 은 **수집 대상 시군구 설정**만 담당 (서울 25개 구). 이름은 `core.legal_dong` 에서 조회 | 지역 속성 중복 제거 |
-| D11 | Spring Batch 메타 테이블도 Flyway 로 관리, `spring.batch.jdbc.initialize-schema=never` | 스키마 관리 주체 단일화 |
+| D11 | Spring Batch 메타 테이블도 Flyway 로 관리, `spring.batch.jdbc.initialize-schema=never`. `migrate` 실행 주체는 **batch 앱** (`ziplog-batch`), api 는 `flyway.enabled=false` (TRD A9) | 스키마 관리 주체 단일화 |
 | D12 | 금액은 `BIGINT`(만원), 면적 `NUMERIC(8,2)`, 날짜 `DATE`, 시각 `TIMESTAMPTZ` | 정밀도 손실 방지 |
 | D13 | 수집 범위: 서울 25개 구, 매매 2006-01~, 전월세 2011-01~ | 실측 제공 시작월. 트래픽 한도 내 1~2일이면 전체 적재 가능 |
 | D14 | 법정동 마스터 `core.legal_dong` 에 **전국** 법정동(시도~리 전 단계) 적재. 출처는 국토교통부_전국 법정동 CSV | 2만 행 수준으로 부담 없음. 수집 대상 확장 시 마스터 변경 불필요 |
@@ -522,7 +522,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 
 ## 8. Flyway 마이그레이션 계획
 
-위치: `src/main/resources/db/migration`
+위치: `ziplog-db/src/main/resources/db/migration` (마이그레이션 SQL 전용 모듈. api·batch 가 클래스패스로 포함)
 
 | 버전 | 파일 | 내용 |
 |---|---|---|
@@ -541,7 +541,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 | V13 | `V13__create_rent_mart.sql` | 전월세 mart 3종 |
 | (후속) V14~ | | 법정동 연간 갱신, 교차 지표 |
 
-설정 (application.yaml, 구현 시)
+설정 (`ziplog-batch` 의 application.yaml. api 는 `flyway.enabled: false` 에 `ddl-auto: validate` 만)
 ```yaml
 spring:
   config:
