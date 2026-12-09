@@ -1,13 +1,13 @@
-package com.ziplog;
+package com.ziplog.api;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class ZiplogApplication {
+public class ZiplogApiApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(ZiplogApplication.class, args);
+		SpringApplication.run(ZiplogApiApplication.class, args);
 	}
 
 }

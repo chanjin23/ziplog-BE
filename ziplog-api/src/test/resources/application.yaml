@@ -1,0 +1,17 @@
+# 테스트 전용: 빈 DB(CI)에서도 api 테스트가 단독으로 돌도록 Flyway migrate 를 켠다
+spring:
+  application:
+    name: ziplog-api
+  config:
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5434/ziplog}
+    username: ${DB_USERNAME:ziplog}
+    password: ${DB_PASSWORD:ziplog}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate

@@ -36,7 +36,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      # 테스트 포함 빌드: contextLoads 에서 Flyway V1~ 마이그레이션이 실제 PostgreSQL 에 적용되는지 함께 검증
+      # 테스트 포함 빌드: batch·api 각 모듈의 contextLoads 에서 Flyway V1~ 마이그레이션이 실제 PostgreSQL 에 적용되는지 함께 검증
       - name: Build
         run: |
           chmod +x ./gradlew

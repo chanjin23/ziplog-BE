@@ -1,20 +1,15 @@
 spring:
   application:
-    name: ziplog
+    name: ziplog-api
   config:
     import: optional:file:.env[.properties]
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5434/ziplog}
     username: ${DB_USERNAME:ziplog}
     password: ${DB_PASSWORD:ziplog}
+  # migrate 는 batch 만 한다 (TRD A9). 테스트에서만 src/test/resources 설정으로 켠다
   flyway:
-    enabled: true
-    locations: classpath:db/migration
-  batch:
-    jdbc:
-      initialize-schema: never
-    job:
-      enabled: false
+    enabled: false
   jpa:
     open-in-view: false
     hibernate:
