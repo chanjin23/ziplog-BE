@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | 구현 완료, 리뷰 대기 (구현 후 사후 작성) |
+| 상태 | 완료 (구현 후 사후 작성) |
 | 작성일 | 2026-12-09 |
 | 범위 | 단일 모듈을 `ziplog-db / ziplog-api / ziplog-batch` 로 나누는 구조 이동. 빌드 설정, 앱별 설정 파일, 테스트, 문서 반영 |
 | 스택 | Gradle 9.9 (Groovy DSL), Spring Boot 4.2.0, Spring Batch 6.1, Flyway 12.11, PostgreSQL 17 |
