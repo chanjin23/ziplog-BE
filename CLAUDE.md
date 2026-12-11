@@ -2,22 +2,33 @@
 
 서울 아파트 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API(매매·전월세)를 **원천(raw) → 정제(core) → 집계(mart)** 3계층으로 적재한다.
 
-- 현재 단계: **DB 모델링 완료** (Flyway V1~V13). 수집 배치(Spring Batch)·API 는 미구현
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V13), **Gradle 멀티모듈 전환 완료**. 수집 배치(Spring Batch)·API 는 미구현
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), PostgreSQL 17, Flyway
-- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
+- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
 ## 명령어
 
 ```bash
 docker compose up -d                                              # PostgreSQL → localhost:5434 (ziplog/ziplog/ziplog)
-./gradlew bootRun --args='--spring.main.web-application-type=none' # 마이그레이션만 적용하고 종료
-./gradlew bootRun                                                 # 앱 실행 (Windows: .\gradlew.bat)
+./gradlew :ziplog-batch:bootRun                                   # Flyway migrate 적용 후 종료 (스케줄러 구현 전까지)
+./gradlew :ziplog-api:bootRun                                     # API 앱 실행, migrate 안 함 (Windows: .\gradlew.bat)
+./gradlew build                                                   # 전체 모듈 빌드 + 테스트 (DB 기동 필요)
 docker exec -it ziplog-db psql -U ziplog -d ziplog                # DB 접속
 python scripts/gen_erd.py                                         # docs/erd 재생성 (DB 기동 + 마이그레이션 적용 상태)
 ```
 
 - 5432·5433·15432 는 이 PC 의 다른 프로젝트가 사용 중이라 **5434** 를 쓴다
-- 환경 변수는 `.env` (`.env.sample` 복사). `spring.config.import` 로 앱이 읽는다
+- 환경 변수는 루트 `.env` 하나 (`.env.sample` 복사). `spring.config.import` 로 두 앱이 읽고, `bootRun` 작업 디렉터리는 레포 루트로 고정돼 있다
+
+## 모듈 (TRD §1)
+
+| 모듈 | 역할 | 패키지 루트 |
+|---|---|---|
+| `ziplog-db` | Flyway 마이그레이션 SQL 만 (`src/main/resources/db/migration`). 실행 코드 없음 | — |
+| `ziplog-api` | 실행 앱: Web MVC + JPA 조회 API. `flyway.enabled=false` (테스트 설정에서만 migrate) | `com.ziplog.api` |
+| `ziplog-batch` | 실행 앱: Spring Batch 수집·정제·집계. **Flyway migrate 실행 주체** | `com.ziplog.batch` |
+
+- `common` 모듈은 만들지 않는다 (A7). JPA 엔티티는 api 에만 (A8). 두 앱은 DB 로만 연결된다
 
 ## 데이터 구조
 
@@ -37,21 +48,21 @@ python scripts/gen_erd.py                                         # docs/erd 재
 - 식별자는 snake_case. 금액 `BIGINT`(만원), 면적 `NUMERIC(8,2)`, 날짜 `DATE`, 시각 `TIMESTAMPTZ`
 - raw 테이블은 쓰기 위주 → 인덱스는 `UNIQUE (collect_job_id, item_no)` 하나만
 - 법정동 연간 갱신은 새 버전 마이그레이션으로 upsert, 사라진 코드는 삭제하지 말고 `is_active=false`
-- JPA 는 `ddl-auto: validate`. 스키마는 Flyway 만 변경한다
+- JPA 는 `ddl-auto: validate`. 스키마는 Flyway 만 변경한다. 마이그레이션 파일은 `ziplog-db`, `migrate` 실행은 batch 만 한다
 - **스키마를 바꾸면 같은 작업에서** SDD(`docs/sdd/001-db-modeling.md`) 해당 절과 결정 표를 갱신하고 `python scripts/gen_erd.py` 로 ERD 를 재생성한다
 
 ## 코드 규칙
 
 상세 규칙과 예시는 [`docs/conventions/coding-style.md`](docs/conventions/coding-style.md). 핵심:
 
-- 패키지는 도메인별 `com.ziplog.{region|complex|trade|rent|collect|common}` → 내부 `controller/dto/entity/mapper/repository/service`
+- 패키지는 모듈별 루트 아래 도메인별: api `com.ziplog.api.{region|complex|trade|rent|common}`, batch `com.ziplog.batch.{collect|common}` → 내부 `controller/dto/entity/mapper/repository/service`
 - 생성자 주입(`@RequiredArgsConstructor` + `private final`), `@Setter` 금지. 서비스는 인터페이스 없이 클래스 하나
 - 엔티티: `@Getter @Builder @NoArgsConstructor(access = PROTECTED)`, `@Table(schema = …)` 명시, `columnDefinition` 등 DDL 속성 금지, 연관관계 `LAZY`
 - DTO 는 Lombok 클래스 (`{Domain}{Action}RequestDto`, `{Domain}ResponseDto`). 엔티티 → DTO 는 MapStruct `toResponse`
 - 예외는 `GlobalException(ErrorCode)` 하나. 코드 형식 `{DOMAIN}-{3자리}`, 메시지는 한글
 - 컨트롤러는 `/api/{복수형}`, `ResponseEntity<T>` 반환, 엔드포인트마다 한글 주석 한 줄
 - 조회 `@Transactional(readOnly = true)`, 쓰기 `@Transactional`. SQL 은 텍스트 블록, 대량 SQL 은 `{Domain}Sql` 상수 클래스
-- 수집은 Spring Batch + `RestClient` + `JdbcTemplate.batchUpdate`. 로깅 AOP 는 controller·service 만 (collect 제외), 로그는 `{}` 플레이스홀더
+- 수집은 Spring Batch + `RestClient` + `JdbcTemplate.batchUpdate`. 로깅 AOP 는 api 모듈의 controller·service 만 (batch 제외), 로그는 `{}` 플레이스홀더
 - 테스트: JUnit5 + Mockito + AssertJ, `@DisplayName("기능 : 성공")`, `// given // when // then`. SQL·배치는 실제 PostgreSQL 통합 테스트
 
 ## 공공데이터 API 주의점

@@ -1,0 +1,4 @@
+// Flyway 마이그레이션 SQL 만 담는 모듈 (실행 코드 없음). api·batch 가 클래스패스로 포함한다
+plugins {
+	id 'java-library'
+}

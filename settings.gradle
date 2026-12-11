@@ -1,1 +1,3 @@
 rootProject.name = 'ziplog'
+
+include 'ziplog-db', 'ziplog-api', 'ziplog-batch'
