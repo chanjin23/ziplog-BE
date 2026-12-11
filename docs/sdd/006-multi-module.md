@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | 구현 완료, 리뷰 대기 (구현 후 사후 작성) |
+| 상태 | 완료 (구현 후 사후 작성) |
 | 작성일 | 2026-12-09 |
 | 범위 | 단일 모듈을 `ziplog-db / ziplog-api / ziplog-batch` 로 나누는 구조 이동. 빌드 설정, 앱별 설정 파일, 테스트, 문서 반영 |
 | 스택 | Gradle 9.9 (Groovy DSL), Spring Boot 4.2.0, Spring Batch 6.1, Flyway 12.11, PostgreSQL 17 |
@@ -182,7 +182,7 @@ ERD 는 마이그레이션 내용이 바뀌지 않아 재생성하지 않는다.
 
 | ID | 이슈 | 현재 | 해소 시점 |
 |---|---|---|---|
-| O1 | Spring Boot 4 의 `spring-boot-starter-batch` 에는 **JDBC JobRepository 자동 구성(`spring-boot-batch-jdbc`)이 없다.** 그래서 `spring.batch.jdbc.initialize-schema` 가 적용되지 않고, V2 로 만든 메타 테이블도 쓰이지 않는다 | 전환 전 단일 모듈부터 같은 상태. 기능 변경 금지(D1)라 그대로 옮겼다. SDD-001 §10 의 미체크 수용 기준(메타 테이블 + Job 실행)과 같은 문제 | 수집 파이프라인 SDD 구현 시 `spring-boot-starter-batch-jdbc` 로 교체하고 Job 실행으로 검증 |
-| O2 | batch 를 상주 프로세스로 바꿀 때 `web-application-type: none` 을 풀고 actuator 포트를 연다 (TRD A11) | `none` (D8) | 수집 파이프라인 SDD (스케줄러·actuator 도입) |
+| O1 | Spring Boot 4 의 `spring-boot-starter-batch` 에는 **JDBC JobRepository 자동 구성(`spring-boot-batch-jdbc`)이 없다.** 그래서 `spring.batch.jdbc.initialize-schema` 가 적용되지 않고, V2 로 만든 메타 테이블도 쓰이지 않는다 | 전환 전 단일 모듈부터 같은 상태. 기능 변경 금지(D1)라 그대로 옮겼다. SDD-001 §10 의 미체크 수용 기준(메타 테이블 + Job 실행)과 같은 문제 | SDD-003 D14 (수집 구현 시 `spring-boot-starter-batch-jdbc` 로 교체하고 Job 실행으로 검증) |
+| O2 | batch 를 상주 프로세스로 바꿀 때 `web-application-type: none` 을 풀고 actuator 포트를 연다 (TRD A11) | `none` (D8) | SDD-003 D14 (actuator management 포트 8081) |
 | O3 | api 는 `:ziplog-db` 를 `implementation` 으로 받지만 운영 클래스패스엔 Flyway 가 없어 SQL 이 쓰이지 않는다. `testImplementation` 으로 좁힐 수 있다 | TRD A9 문구("두 앱이 클래스패스로 포함")대로 `implementation` 유지. 실제 사용처는 테스트뿐 | 배포 SDD 에서 api 이미지 크기·구성 정할 때 재검토 |
 | O4 | api 패키지 하위 도메인명 (`complex` → `building` 등, API-O7) | 컨벤션 기존 이름(`region/complex/trade/rent`) 유지 | 조회 API SDD |

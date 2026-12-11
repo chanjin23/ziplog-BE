@@ -56,7 +56,7 @@ flowchart LR
 | A10 | batch 는 **상주 프로세스**. `@Scheduled` 두 개를 둔다: ① 정기 수집 — 요청 테이블에 시스템 요청 INSERT 만 한다 ② 폴링 — 1분마다 PENDING 요청을 꺼내 Job 을 실행한다 | 수동·정기 수집의 **실행 경로가 하나**로 합쳐져 이력·중복 방지가 같은 방식으로 된다. 배치 인스턴스가 1대인 동안 외부 cron·Quartz·ShedLock 은 쓰지 않는다 |
 | A11 | batch 는 비즈니스 API 없이 **actuator(health, metrics)만** 연다. 외부 포트는 노출하지 않는다 | 상주 프로세스 생존 확인이 필요하다. compose `depends_on: condition: service_healthy` 로 "batch migrate 완료 → API 기동" 순서를 보장한다 |
 | A12 | 패키지 루트를 모듈별로 나눈다: `com.ziplog.api.{region\|complex\|trade\|rent\|common}`, `com.ziplog.batch.{collect\|common}`. 로깅 AOP 는 **api 모듈에만** 둔다 | 모듈 간 컴포넌트 스캔이 섞이는 사고를 구조적으로 막는다. 기존 "collect 패키지는 AOP 제외" 규칙이 모듈 경계로 단순해진다 |
-| A13 | `.env` 는 **루트 1개**. DB 접속 정보는 두 앱이 함께 쓰고, 공공데이터 인증키(`DATA_GO_KR_APT_*_SERVICE_KEY`)는 batch 만 읽는다. 두 앱의 `bootRun` 작업 디렉터리를 레포 루트로 고정해 상대 경로 `.env` 를 읽는다 | 로컬 설정을 한 곳에서 관리한다 |
+| A13 | `.env` 는 **루트 1개**. DB 접속 정보는 두 앱이 함께 쓰고, 공공데이터 인증키 6종(`DATA_GO_KR_*_SERVICE_KEY`)은 batch 만 읽는다. 두 앱의 `bootRun` 작업 디렉터리를 레포 루트로 고정해 상대 경로 `.env` 를 읽는다 | 로컬 설정을 한 곳에서 관리한다 |
 | A14 | 로컬 `compose.yaml` 은 지금처럼 **DB 만** 띄운다. 앱은 `./gradlew :ziplog-batch:bootRun`, `./gradlew :ziplog-api:bootRun` 으로 실행한다. 앱 컨테이너 정의는 배포 TRD 에서 추가한다 | 로컬 개발은 IDE 실행·디버깅이 편한 쪽을 택한다 |
 | A15 | CI 는 지금처럼 **`./gradlew build` 하나로 전체 모듈**을 빌드한다. 모듈별 경로 필터는 빌드가 느려질 때 도입한다 | 현재 규모에서 CI 를 모듈별로 나누면 관리 부담만 는다 |
 | A16 | 멀티모듈 전환은 **배치 구현 전에**, `chore/multi-module` 브랜치에서 **구조 이동만 담은 PR** 로 한다 (`git mv` 로 이력 보존, 기능 변경 없음) | 구조 이동과 기능 구현이 한 PR 에 섞이면 diff 를 리뷰할 수 없다 |
@@ -124,8 +124,8 @@ API 가 `JobLauncher` 로 Job 을 직접 실행하는 방식도 기각한다. �
 
 | 항목 | 넘긴 곳 |
 |---|---|
-| 재수집 요청 테이블의 스키마 위치·컬럼, `collect_job` 과의 관계 | SDD 002 (배치 설계) |
-| 정기 수집 대상 범위(최근 N개월)와 실행 시각 | SDD 002 (배치 설계) |
+| 재수집 요청 테이블의 스키마 위치·컬럼, `collect_job` 과의 관계 | SDD-003 (수집 파이프라인) |
+| 정기 수집 대상 범위(최근 N개월)와 실행 시각 | SDD-003 (수집 파이프라인) |
 | API·batch 앱 컨테이너 정의, 배포 절차 | 배포 TRD |
 
 ### 1.6 후속 반영 (A16 의 전환 PR 에서 함께 처리 — 반영 완료)

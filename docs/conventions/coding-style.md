@@ -10,9 +10,9 @@
 ```
 com.ziplog.api                 # ziplog-api 모듈
 ├── region       # legal_dong, region
-├── complex      # apt_complex
-├── trade        # apt_trade, trade mart
-├── rent         # apt_rent, rent mart
+├── complex      # core.building (패키지명은 API-O7 에서 building 으로 확정 예정)
+├── trade        # core.trade
+├── rent         # core.rent
 └── common
     ├── aop
     ├── config
@@ -21,7 +21,7 @@ com.ziplog.api                 # ziplog-api 모듈
     └── util
 
 com.ziplog.batch               # ziplog-batch 모듈
-├── collect      # 수집 배치: molit API 호출, raw 적재, core·mart 반영
+├── collect      # 수집 배치: molit API 호출, raw 적재, core 반영
 └── common
 ```
 
@@ -69,20 +69,20 @@ public class TradeService {
 @Builder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @AllArgsConstructor(access = AccessLevel.PROTECTED)
-@Table(schema = "core", name = "apt_complex")
-public class AptComplex {
+@Table(schema = "core", name = "building")
+public class Building {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
-    private Long complexId;
+    private Long buildingId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "bjd_cd")
     private LegalDong legalDong;
 
-    private String aptNm;   // 단지명
+    private String buildingNm;   // 건물명
 
-    // 전월세 적재 시 단지 일련번호 보강
+    // 아파트 전월세 적재 시 단지 일련번호 보강
     public void fillAptSeq(String aptSeq) {
         if (this.aptSeq == null) {
             this.aptSeq = aptSeq;
@@ -241,8 +241,8 @@ public final class CollectSql {
     }
 
     public static final String DELETE_TRADE_UNIT = """
-            DELETE FROM core.apt_trade
-            WHERE sgg_cd = ? AND deal_date >= ? AND deal_date < ?
+            DELETE FROM core.trade
+            WHERE house_type = ? AND sgg_cd = ? AND deal_date >= ? AND deal_date < ?
             """;
 }
 ```
@@ -268,7 +268,7 @@ CampingOn 의 `public_data` 수집 구조를 Spring Batch 로 옮긴다.
 | `Connection` 을 직접 열고 `addBatch` | `JdbcTemplate.batchUpdate` / `JdbcBatchItemWriter` (트랜잭션은 Spring 이 관리) |
 | SQL 상수를 문자열 `+` 로 연결 | 텍스트 블록 상수 (`CollectSql`) |
 
-- raw 적재 → core 반영 → mart 재계산의 SQL 규칙은 [SDD-001](../sdd/001-db-modeling.md) §6 을 따른다
+- raw 적재 → core 반영의 SQL 규칙은 [SDD-002](../sdd/002-housing-type-expansion.md) §6 (단위 `(house_type, 구, 월)` 교체), 수집 흐름은 [SDD-003](../sdd/003-collect-pipeline.md) 을 따른다
 - API 대량 호출 전에는 일일 트래픽(API 당 10,000건)을 계산한다
 
 ## 13. 로깅
@@ -312,7 +312,7 @@ class TradeServiceTest {
 - 테스트 클래스: `{대상}Test`, 메서드: `{메서드}_{success|fail}_{조건}`
 - `@DisplayName("{기능} : 성공|실패")` 한글로
 - `// given // when // then` 구역을 나눈다
-- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core → mart 건수와 값 검증). Testcontainers 사용 여부는 배치 구현 시 결정
+- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 사용 여부는 배치 구현 시 결정
 
 ## 15. 주석과 포맷
 

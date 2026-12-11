@@ -1003,7 +1003,7 @@ API 는 요청 테이블에 넣기만 하고, 실제 수집은 `ziplog-batch` �
 
 | 필드 | 타입 | 필수 | 설명 |
 |---|---|---|---|
-| `dataTypes[]` | String[] | O | `APT_TRADE`, `APT_RENT` (빌라·오피스텔 4종은 SDD-003 후 추가). `raw.collect_job.api_type` 과 같은 코드 |
+| `dataTypes[]` | String[] | O | `APT_TRADE`, `APT_RENT`, `RH_TRADE`, `RH_RENT`, `OFFI_TRADE`, `OFFI_RENT` (SDD-002 D2). `raw.collect_job.api_type` 과 같은 코드 |
 | `sggCds[]` | String[] | | 시군구코드. 비우면 수집 대상 구 전체 (`core.region.collect_enabled`) |
 | `fromYm` | String | O | 시작 월 `yyyy-MM` |
 | `toYm` | String | O | 끝 월 `yyyy-MM`. 이번 달까지 가능 |
@@ -1018,7 +1018,7 @@ API 는 요청 테이블에 넣기만 하고, 실제 수집은 `ziplog-batch` �
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `requestId` | Long | 요청 ID |
+| `requestId` | Long | 요청 ID (`raw.collect_request.collect_request_id`) |
 | `status` | String | `PENDING` |
 | `unitCount` | Integer | 수집 단위 수 (종류 × 구 × 월) |
 | `requestedAt` | String | 요청 시각 |
@@ -1204,7 +1204,7 @@ Content-Type: application/json
 
 | 화면에 필요한 축 | SDD-001 mart | 비고 |
 |---|---|---|
-| 주거 유형 다중 선택 (apt / villa / officetel) | 아파트만 | 빌라·오피스텔은 SDD-003 |
+| 주거 유형 다중 선택 (apt / villa / officetel) | 아파트만 | SDD-002 유형 통합 core 로 해결 |
 | 크기 구간 `r1~r3` (~26 / 36 / 50㎡) | `area_band` (`~40`, `40~60` …) | 구간 경계가 다르다 (PRD §7.2) |
 | 신규 / 갱신 | 없음 (`renewal_count` 만) | PRD §11 `contract_type` 축 |
 | 월세 보증금 구간 | 없음 | |
@@ -1213,7 +1213,7 @@ Content-Type: application/json
 
 그래서 1차 구현은 **core 를 `percentile_cont` 로 직접 집계하고 기준일 키로 캐시**한다 (API11).
 
-- 범위 조건은 `(sgg_cd, deal_date)`, `(complex_id, deal_date)` 인덱스를 탄다
+- 범위 조건은 `(sgg_cd, deal_date)`, `(bjd_cd, deal_date)`, `(building_id, deal_date)` 인덱스를 탄다 (SDD-002 D8)
 - 크기·보증금 구간은 **조회 시점에 설정값으로 판정**한다. core 에 구간 컬럼을 저장하면 5.2 로 경계를 바꿀 때 재계산이 필요해진다 (API-O12)
 - 가장 무거운 호출은 4.2(서울 전체), 4.3(구 25개 group by), 4.12(서울 전체 동 group by). 실데이터 적재 후 응답 시간을 재고, 느리면 집계용 mart 를 추가한다 (API-O4)
 
@@ -1246,7 +1246,7 @@ Content-Type: application/json
 
 | ID | 이슈 | 제안 / 확인 방법 |
 |---|---|---|
-| API-O1 | `buildingId` 가 무엇을 가리키나. 아파트는 `core.apt_complex.complex_id`, 빌라·오피스텔은 아직 테이블이 없다. 유형별 테이블이면 id 가 겹친다 | SDD-003 에서 **유형 통합 건물 마스터**(`house_type` 컬럼) 또는 id 공간 분리 중 결정 |
+| API-O1 | `buildingId` 가 무엇을 가리키나. 아파트는 `core.apt_complex.complex_id`, 빌라·오피스텔은 아직 테이블이 없다. 유형별 테이블이면 id 가 겹친다 | **해소** (SDD-002 D3·D5): 유형 통합 `core.building`, `buildingId = building_id` |
 | API-O2 | 건물 목록 월세 열: 데모는 `dep` 가 없으면 **보증금 구간을 섞어** 중위값을 낸다. PRD P4 와 어긋난다 | 이 동의 최다 구간을 적용하고 `wolse.dep` 로 돌려준다 (4.8 은 이 안으로 썼다) |
 | API-O3 | `contract_type` 이 빈 거래(실측 4.5%)를 `renew` 미포함일 때 넣을지 | PRD P-O2 와 함께 결정. 적재 후 연도별 NULL 비율 확인 |
 | API-O4 | core 직접 집계 성능 (특히 4.2, 4.3, 4.12) | 실데이터 적재 후 p95 측정. 목표 예: 캐시 미스 500ms 이하 |
@@ -1258,4 +1258,4 @@ Content-Type: application/json
 | API-O10 | 관리자 인증 방식 (2차) | 제안: `X-Admin-Key` 헤더 + `.env` 관리자 키, 외부 프록시에서 `/api/admin/**` 차단. Spring Security 도입 범위는 2차에서 결정 |
 | API-O11 | 설정을 DB 에 두면 API 가 쓰는 테이블이 **재수집 요청 테이블 외에 하나 더** 생긴다. TRD A4("API 는 요청 테이블에만 쓴다")와 어긋난다 | 2차에서 설정 테이블 추가 시 TRD A4 를 "요청·설정 테이블" 로 갱신. 스키마는 SDD 에 추가 |
 | API-O12 | 크기·보증금 구간을 조회 시점에 판정하면 인덱스를 못 탈 수 있다. core 에 구간 컬럼을 두면 경계 변경 시 재계산이 필요하다 | API-O4 측정과 함께 결정. 구간 컬럼을 두면 5.2 의 구간 경계 변경은 재계산 배치와 묶는다 |
-| API-O13 | 재수집 요청 테이블 스키마와 `raw.collect_job` 연결 방법 (6.2·6.3 의 `source`, 단위 수 집계 근거) | SDD-002 (배치 설계, TRD §1.5) |
+| API-O13 | 재수집 요청 테이블 스키마와 `raw.collect_job` 연결 방법 (6.2·6.3 의 `source`, 단위 수 집계 근거) | **해소** (SDD-003 §4): `raw.collect_request` (`requestId = collect_request_id`), `raw.collect_job.collect_request_id` 로 단위 결과 연결 |

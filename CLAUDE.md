@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-서울 아파트 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API(매매·전월세)를 **원천(raw) → 정제(core) → 집계(mart)** 3계층으로 적재한다.
+서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 **원천(raw) → 정제(core)** 로 적재한다. 집계(`mart`) 스키마는 있지만 MVP 에는 테이블이 없다 (화면 API 가 core 를 직접 집계)
 
-- 현재 단계: **DB 모델링 완료** (Flyway V1~V13), **Gradle 멀티모듈 전환 완료**. 수집 배치(Spring Batch)·API 는 미구현
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V20, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**. 수집 배치(Spring Batch)·API 는 미구현
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), PostgreSQL 17, Flyway
-- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md` (결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
+- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
 ## 명령어
 
@@ -35,10 +35,10 @@ python scripts/gen_erd.py                                         # docs/erd 재
 | 계층 | 테이블 | 비고 |
 |---|---|---|
 | `raw` | `collect_job` | 수집 단위 `(api_type, lawd_cd, deal_ymd)` 로그. 1 job = 1 스냅샷, append-only |
-| `raw` | `molit_apt_trade_raw`, `molit_apt_rent_raw` | API 필드 1:1, 전부 VARCHAR, 받은 값 그대로 |
+| `raw` | `molit_{apt\|rh\|offi}_{trade\|rent}_raw` 6개 | API 필드 1:1, 전부 VARCHAR, 받은 값 그대로. `rh` = 연립다세대, `offi` = 오피스텔 |
 | `core` | `legal_dong`, `region` | 전국 법정동 마스터(CSV seed) / 수집 대상 서울 25개 구 |
-| `core` | `apt_complex`, `apt_trade`, `apt_rent` | 단지 자연키 `(sgg_cd, umd_nm, jibun, apt_nm)`, 거래는 `(구, 월)` 단위 delete→insert 교체 |
-| `mart` | `trade_monthly_*`, `rent_monthly_*` | 시군구 / 법정동(`bjd_cd`) / 단지×면적대. 해제 거래 제외, 전월세는 `rent_type` 분리 |
+| `core` | `building`, `trade`, `rent` | 아파트·빌라·오피스텔 통합 (`house_type` = `APT`/`VILLA`/`OFFICETEL`). 건물 자연키 `(house_type, sgg_cd, umd_nm, jibun, building_nm)`, 거래는 `(house_type, 구, 월)` 단위 delete→insert 교체 |
+| `mart` | (없음) | MVP 는 core 직접 집계 + 캐시 (SDD-002 D9, API11). 크기·보증금 구간은 조회 시점에 판정 |
 
 ## DB 규칙
 
@@ -49,7 +49,7 @@ python scripts/gen_erd.py                                         # docs/erd 재
 - raw 테이블은 쓰기 위주 → 인덱스는 `UNIQUE (collect_job_id, item_no)` 하나만
 - 법정동 연간 갱신은 새 버전 마이그레이션으로 upsert, 사라진 코드는 삭제하지 말고 `is_active=false`
 - JPA 는 `ddl-auto: validate`. 스키마는 Flyway 만 변경한다. 마이그레이션 파일은 `ziplog-db`, `migrate` 실행은 batch 만 한다
-- **스키마를 바꾸면 같은 작업에서** SDD(`docs/sdd/001-db-modeling.md`) 해당 절과 결정 표를 갱신하고 `python scripts/gen_erd.py` 로 ERD 를 재생성한다
+- **스키마를 바꾸면 같은 작업에서** 해당 SDD(raw·법정동은 001, core 는 002)의 절과 결정 표를 갱신하고 `python scripts/gen_erd.py` 로 ERD 를 재생성한다
 
 ## 코드 규칙
 
@@ -67,11 +67,13 @@ python scripts/gen_erd.py                                         # docs/erd 재
 
 ## 공공데이터 API 주의점
 
-- 매매 `https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`, 전월세 `.../RTMSDataSvcAptRent/getRTMSDataSvcAptRent`. 파라미터 `serviceKey, LAWD_CD(구 5자리), DEAL_YMD(YYYYMM), pageNo, numOfRows`. 응답 XML
+- 6종 경로 (`https://apis.data.go.kr/1613000/…`): 아파트 `RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade`, `RTMSDataSvcAptRent/getRTMSDataSvcAptRent` / 연립다세대 **`RTMSDataSvcRHTrade2/getRTMSDataSvcRHTrade2`**(끝 `2`, 없으면 403), `RTMSDataSvcRHRent/getRTMSDataSvcRHRent` / 오피스텔 `RTMSDataSvcOffiTrade/getRTMSDataSvcOffiTrade`, `RTMSDataSvcOffiRent/getRTMSDataSvcOffiRent`. 키는 종류별 `.env` `DATA_GO_KR_*_SERVICE_KEY`
+- 파라미터 `serviceKey, LAWD_CD(구 5자리), DEAL_YMD(YYYYMM), pageNo, numOfRows`. 응답 XML
 - `.env` 키는 **Encoding 키**. 쿼리스트링에 **다시 인코딩하지 말고** 그대로 붙인다 (재인코딩 시 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR`)
 - `numOfRows=1000` + `totalCount` 기준 페이지 반복. `item_no = (pageNo-1)*numOfRows + 페이지 내 순번`
 - 빈 값은 공백 한 칸 `" "`, 금액은 `"82,500"` (콤마 포함, 만원), 날짜는 `yy.MM.dd`, 계약기간은 `yy.MM~yy.MM` 또는 `~yy.MM`
-- 매매 응답에는 `aptSeq`·법정동코드가 없다 → 법정동은 `(sggCd, umdNm)` 으로 `core.legal_dong` 매칭
+- 6종 모두 법정동코드가 없다 → 법정동은 `(sggCd, umdNm)` 으로 `core.legal_dong` 매칭. 건물 일련번호(`aptSeq`)는 아파트 전월세에만 있다
+- 건물명 필드: 아파트 `aptNm`, 연립다세대 `mhouseNm`, 오피스텔 `offiNm`. 전용면적은 소수 셋째 자리가 올 수 있다 (core 는 둘째 자리 반올림)
 - 제공 시작월: 매매 2006-01, 전월세 2011-01. 일일 트래픽 API 당 10,000건
 
 ## Git

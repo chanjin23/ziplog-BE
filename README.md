@@ -1,9 +1,9 @@
 # ziplog-BE
 
-서울 아파트 실거래가 분석 서비스 백엔드.
-국토교통부 실거래가 Open API(매매·전월세)를 수집해 **원천(raw) → 정제(core) → 집계(mart)** 3계층으로 적재한다.
+서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드.
+국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 수집해 **원천(raw) → 정제(core)** 로 적재한다. 화면 API 는 core 를 직접 집계한다 (집계 `mart` 테이블은 MVP 에 없음).
 
-> 현재 단계: **DB 모델링 완료** (Flyway V1~V13), Gradle 멀티모듈(`ziplog-db / api / batch`). 수집 배치·API 는 아직 구현 전이라, batch 앱을 실행하면 스키마와 기준정보(법정동·수집 대상 구)만 생성된다.
+> 현재 단계: **DB 모델링 완료** (Flyway V1~V20), Gradle 멀티모듈(`ziplog-db / api / batch`). 수집 배치·API 는 아직 구현 전이라, batch 앱을 실행하면 스키마와 기준정보(법정동·수집 대상 구)만 생성된다.
 
 ## 기술 스택
 
@@ -38,12 +38,14 @@ Copy-Item .env.sample .env
 |---|---|---|
 | `DATA_GO_KR_APT_BRG_SERVICE_KEY` | 수집 시 | 아파트 매매 API 인증키 |
 | `DATA_GO_KR_APT_RENT_SERVICE_KEY` | 수집 시 | 아파트 전월세 API 인증키 |
+| `DATA_GO_KR_RH_TRADE_SERVICE_KEY` / `DATA_GO_KR_RH_RENT_SERVICE_KEY` | 수집 시 | 연립다세대 매매 / 전월세 API 인증키 |
+| `DATA_GO_KR_OFFI_TRADE_SERVICE_KEY` / `DATA_GO_KR_OFFI_RENT_SERVICE_KEY` | 수집 시 | 오피스텔 매매 / 전월세 API 인증키 |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | 선택 | 비워두면 compose 기본값 (`localhost:5434`, `ziplog`/`ziplog`) |
 
 인증키 주의사항
 - 공공데이터포털 마이페이지의 **"일반 인증키(Encoding)"** 값을 그대로 붙여넣는다.
 - Encoding 키(`%` 포함)는 **추가 URL 인코딩 없이** 쿼리스트링에 붙인다. 다시 인코딩하면 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR` 가 난다.
-- 활용신청 필요 API: [아파트 매매 실거래가](https://www.data.go.kr/data/15126469/openapi.do), [아파트 전월세 실거래가](https://www.data.go.kr/data/15126474/openapi.do) (각 일일 10,000건)
+- 활용신청 필요 API (각 일일 10,000건): 아파트 [매매](https://www.data.go.kr/data/15126469/openapi.do)·[전월세](https://www.data.go.kr/data/15126474/openapi.do), 국토교통부 연립다세대 매매·전월세, 오피스텔 매매·전월세 실거래가 (공공데이터포털에서 이름으로 검색)
 
 ### 2. DB 실행
 
@@ -71,7 +73,7 @@ docker compose up -d
 batch 기동 로그에 아래가 보이면 성공 (이미 적용된 DB 면 `Schema "public" is up to date`):
 
 ```
-Successfully applied 13 migrations to schema "public", now at version v13
+Successfully applied 20 migrations to schema "public", now at version v20
 ```
 
 두 앱 모두 레포 루트의 `.env` 를 읽는다 (`bootRun` 작업 디렉터리가 루트로 고정돼 있다).
@@ -83,7 +85,7 @@ docker exec -it ziplog-db psql -U ziplog -d ziplog
 ```
 
 ```sql
--- 마이그레이션 이력 (V1~V13)
+-- 마이그레이션 이력 (V1~V20)
 SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;
 
 -- 기준정보: 법정동 20,561행, 수집 대상 서울 25개 구
@@ -92,7 +94,7 @@ SELECT r.sgg_cd, l.sgg_nm FROM core.region r JOIN core.legal_dong l USING (bjd_c
 
 -- 테이블/컬럼 설명 (psql)
 \dt+ raw.*
-\d+ core.apt_trade
+\d+ core.trade
 ```
 
 IntelliJ Database 탭에서 `localhost:5434 / ziplog` 로 연결하면 컬럼 한글 설명이 함께 보인다.
@@ -102,7 +104,7 @@ IntelliJ Database 탭에서 `localhost:5434 / ziplog` 로 연결하면 컬럼 �
 ```bash
 docker compose down -v   # 볼륨까지 삭제
 docker compose up -d
-./gradlew :ziplog-batch:bootRun   # V1~V13 다시 적용
+./gradlew :ziplog-batch:bootRun   # V1~V20 다시 적용
 ```
 
 ## 데이터 구조
@@ -110,13 +112,13 @@ docker compose up -d
 | 계층 | 스키마 | 테이블 | 역할 |
 |---|---|---|---|
 | 원천 | `raw` | `collect_job` | 수집 단위(API, 구, 계약년월) 로그. 1 job = 1 스냅샷 |
-| | | `molit_apt_trade_raw`, `molit_apt_rent_raw` | 국토교통부 API 응답을 필드 1:1, 문자열 그대로 보관 |
+| | | `molit_{apt,rh,offi}_{trade,rent}_raw` | 국토교통부 API 6종 응답을 필드 1:1, 문자열 그대로 보관 (`rh` 연립다세대, `offi` 오피스텔) |
 | 정제 | `core` | `legal_dong`, `region` | 전국 법정동 마스터 / 수집 대상 시군구 |
-| | | `apt_complex` | 단지 마스터 (매매·전월세 공유) |
-| | | `apt_trade`, `apt_rent` | 타입 변환·법정동코드 매칭된 거래 |
-| 집계 | `mart` | `trade_monthly_*`, `rent_monthly_*` | 월별 시군구 / 법정동 / 단지×면적대 통계 |
+| | | `building` | 건물 마스터 (아파트·빌라·오피스텔 통합, `house_type`) |
+| | | `trade`, `rent` | 타입 변환·법정동코드 매칭된 매매 / 전월세 (유형 통합) |
+| 집계 | `mart` | (없음) | MVP 는 화면 API 가 core 를 직접 집계 |
 
-- 설계 문서: [docs/sdd/001-db-modeling.md](docs/sdd/001-db-modeling.md)
+- 설계 문서: [SDD 목록](docs/sdd/README.md) — DB [001](docs/sdd/001-db-modeling.md)·[002](docs/sdd/002-housing-type-expansion.md), 수집 [003](docs/sdd/003-collect-pipeline.md)
 - ERD: [docs/erd/README.md](docs/erd/README.md)
 
 ## 프로젝트 구조
@@ -127,11 +129,11 @@ ziplog-BE
 ├── .env.sample                          # 환경 변수 템플릿 (복사해서 .env 생성)
 ├── .env                                 # 인증키 (직접 생성, 커밋 제외)
 ├── docs
-│   ├── sdd/001-db-modeling.md           # DB 설계 문서
-│   └── erd/                             # Mermaid ERD (scripts/gen_erd.py 로 생성)
+│   ├── sdd/                             # 설계 문서 (SDD-001~)
+│   └── erd/README.md                    # Mermaid ERD (scripts/gen_erd.py 로 생성)
 ├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
 ├── ziplog-db                            # Flyway 마이그레이션 SQL 만 (실행 코드 없음)
-│   └── src/main/resources/db/migration/V1__ ~ V13__*.sql
+│   └── src/main/resources/db/migration/V1__ ~ V20__*.sql
 ├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함
 │   └── src/main/java/com/ziplog/api
 └── ziplog-batch                         # 실행 앱: 수집·정제·집계 (Spring Batch), migrate 실행
@@ -142,7 +144,7 @@ ziplog-BE
 
 ## 마이그레이션 규칙
 
-- 적용된 마이그레이션 파일은 **수정하지 않는다.** 변경은 새 버전(`V14__...`)으로 추가
+- 적용된 마이그레이션 파일은 **수정하지 않는다.** 변경은 새 버전(`V21__...`)으로 추가
 - JPA `ddl-auto: validate` — 엔티티와 스키마가 다르면 기동 실패
 - 모든 테이블·컬럼에 한글 `COMMENT` 를 단다
 - 법정동 연간 갱신: 새 CSV 수령 시 새 버전 마이그레이션으로 upsert, 사라진 코드는 `is_active=false` (삭제 금지)

@@ -2,10 +2,13 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | Draft (리뷰 대기) |
+| 상태 | V1~V13 기록. core·mart 의 아파트 전용 구조는 SDD-002 로 대체 |
 | 작성일 | 2026-11-22 |
 | 범위 | DB 스키마 설계 및 Flyway 마이그레이션 계획. 배치/API 구현은 범위 밖 |
 | 스택 | PostgreSQL, Flyway, Spring Boot 4.2, Spring Batch, JPA |
+
+> 주거 유형 확장으로 core 는 유형 통합(`core.building / trade / rent`)으로 바뀌고 mart 는 없어진다 ([SDD-002](002-housing-type-expansion.md), V14~).
+> 이 문서의 D8·D9·D17·D20·D21 과 §5.5~§5.9 는 V1~V13 당시 설계 기록으로 남긴다. raw·법정동·`collect_job` 결정은 계속 유효하다.
 
 ---
 
@@ -106,20 +109,20 @@
 | D5 | core 는 수집 단위 **delete → insert 교체**. 단위별 **가장 최근 SUCCESS job** 만 반영 | 거래 자연키가 없으므로 단위 통째로 교체가 가장 정확 |
 | D6 | core 에서 **중복 제거하지 않음** | 같은 단지·층·면적·일자·금액의 실제 별개 거래가 존재할 수 있음. 스냅샷 중복은 D5 로 이미 해결 |
 | D7 | 해제 거래는 core 에 **남기고 `is_canceled=true`**, mart 집계에서 제외 | 해제율 분석 여지 보존 |
-| D8 | 단지 마스터 `core.apt_complex` 자연키 = `(sgg_cd, umd_nm, jibun, apt_nm)`, `apt_seq` 는 nullable 보조키 | 매매에 aptSeq 없음. 전월세는 aptSeq 로 보강 |
-| D9 | mart 는 영향받은 `(sgg_cd, deal_ym)` 단위 **delete → insert 재계산** | core 교체 단위와 일치, 증분 로직 불필요 |
+| D8 (→ SDD-002 D5) | 단지 마스터 `core.apt_complex` 자연키 = `(sgg_cd, umd_nm, jibun, apt_nm)`, `apt_seq` 는 nullable 보조키 | 매매에 aptSeq 없음. 전월세는 aptSeq 로 보강 |
+| D9 (→ SDD-002 D9) | mart 는 영향받은 `(sgg_cd, deal_ym)` 단위 **delete → insert 재계산** | core 교체 단위와 일치, 증분 로직 불필요 |
 | D10 | `core.region` 은 **수집 대상 시군구 설정**만 담당 (서울 25개 구). 이름은 `core.legal_dong` 에서 조회 | 지역 속성 중복 제거 |
 | D11 | Spring Batch 메타 테이블도 Flyway 로 관리, `spring.batch.jdbc.initialize-schema=never`. `migrate` 실행 주체는 **batch 앱** (`ziplog-batch`), api 는 `flyway.enabled=false` (TRD A9) | 스키마 관리 주체 단일화 |
 | D12 | 금액은 `BIGINT`(만원), 면적 `NUMERIC(8,2)`, 날짜 `DATE`, 시각 `TIMESTAMPTZ` | 정밀도 손실 방지 |
-| D13 | 수집 범위: 서울 25개 구, 매매 2006-01~, 전월세 2011-01~ | 실측 제공 시작월. 트래픽 한도 내 1~2일이면 전체 적재 가능 |
+| D13 | 수집 범위: 서울 25개 구, 매매 2006-01~, 전월세 2011-01~. **초기 백필은 최근 36개월, 전체 이력은 후속** (SDD-003 D12) | 실측 제공 시작월. 트래픽 한도 내 1~2일이면 전체 적재 가능 |
 | D14 | 법정동 마스터 `core.legal_dong` 에 **전국** 법정동(시도~리 전 단계) 적재. 출처는 국토교통부_전국 법정동 CSV | 2만 행 수준으로 부담 없음. 수집 대상 확장 시 마스터 변경 불필요 |
 | D15 | 법정동 데이터는 **Flyway 마이그레이션(seed SQL)** 으로 적재. 연 1회 신규 파일은 새 버전 마이그레이션으로 반영 | 연 1회 갱신이라 배치 불필요. DB 재생성 시 자동 재현 |
 | D16 | 신규 파일에서 사라진 코드는 **삭제하지 않고 `is_active=false`**. 신규 코드 insert, 이름 변경은 update | 과거 거래·단지가 참조 중일 수 있음 |
-| D17 | `core.apt_trade`, `core.apt_complex` 에 `bjd_cd`(10자리) 부여. `(sgg_cd, umd_nm)` 매칭, 실패 시 NULL. 법정동 mart 는 `bjd_cd` 기준 | 이름이 아닌 코드로 집계·조인 |
+| D17 (→ SDD-002 §5) | `core.apt_trade`, `core.apt_complex` 에 `bjd_cd`(10자리) 부여. `(sgg_cd, umd_nm)` 매칭, 실패 시 NULL. 법정동 mart 는 `bjd_cd` 기준 | 이름이 아닌 코드로 집계·조인 |
 | D18 | 법정동은 raw 계층 없이 **core 에 직접 적재** (CSV → 타입 변환·`level` 계산을 seed 시점에 수행) | 외부 API 스트림이 아닌 연 1회 갱신 기준정보. 원본 파일은 data.go.kr 에서 재다운로드 가능 |
 | D19 | 모든 테이블·컬럼에 **한글 `COMMENT`** 를 각 마이그레이션 하단에 작성. raw 컬럼 주석은 `[API필드명] 의미` 형식 | DB 툴에서 바로 의미 확인. API 필드 추적 |
-| D20 | 전월세 단지는 매매와 **같은 자연키**로 `core.apt_complex` 공유. `aptSeq` 는 보조 정보로만 채움 | 실측 매매 단지의 80.6% 가 전월세와 자연키 일치. 매매에 aptSeq 가 없어 aptSeq 우선 매칭은 매매와 단지가 갈라짐 |
-| D21 | 전월세 mart 는 `rent_type`(JEONSE/WOLSE) 을 grain 에 포함 | 전세 보증금과 월세 보증금은 분포가 달라 섞으면 무의미 |
+| D20 (→ SDD-002 D5) | 전월세 단지는 매매와 **같은 자연키**로 `core.apt_complex` 공유. `aptSeq` 는 보조 정보로만 채움 | 실측 매매 단지의 80.6% 가 전월세와 자연키 일치. 매매에 aptSeq 가 없어 aptSeq 우선 매칭은 매매와 단지가 갈라짐 |
+| D21 (→ SDD-002 D9) | 전월세 mart 는 `rent_type`(JEONSE/WOLSE) 을 grain 에 포함 | 전세 보증금과 월세 보증금은 분포가 달라 섞으면 무의미 |
 | D22 | raw 테이블명은 **`{출처기관}_{데이터}_raw`** 형식. 국토교통부 실거래가 → `raw.molit_apt_trade_raw`, `raw.molit_apt_rent_raw` | 테이블명만으로 데이터 출처 식별. 다른 기관 데이터 추가 시 이름 충돌 방지 |
 
 ---
@@ -365,7 +368,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 
 (API 의 `roadnm*` 소문자 필드 → `road_nm_*` snake_case 로 매핑). 메타 컬럼·인덱스 원칙은 5.3 과 동일 (`UNIQUE (collect_job_id, item_no)` 하나만).
 
-### 5.5 `core.apt_complex` — 단지 마스터
+### 5.5 `core.apt_complex` — 단지 마스터 (V14 DROP → SDD-002 §5.3)
 
 | 컬럼 | 타입 | 제약 | 설명 |
 |---|---|---|---|
@@ -386,7 +389,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 
 생성 규칙: core 적재 시 자연키로 조회 → 없으면 insert. 전월세 적재 시 `apt_seq` 가 비어 있으면 채움.
 
-### 5.6 `core.apt_trade` — 매매 정제
+### 5.6 `core.apt_trade` — 매매 정제 (V14 DROP → SDD-002 §5.4)
 
 | 컬럼 | 타입 | 제약 | 변환 규칙 (raw → core) |
 |---|---|---|---|
@@ -421,7 +424,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 
 변환 실패 행(숫자 파싱 불가 등)은 core 에 넣지 않고 배치 skip 로그로 남긴다.
 
-### 5.7 `core.apt_rent` — 전월세 정제
+### 5.7 `core.apt_rent` — 전월세 정제 (V14 DROP → SDD-002 §5.5)
 
 5.6 과 동일 패턴 (단위 delete→insert, `bjd_cd` 매칭, `area_band`, 출처 `collect_job_id`/`raw_id`). 해제 개념 없음. 전월세 고유 컬럼:
 
@@ -444,7 +447,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 - `apt_seq` 는 UNIQUE 이므로 이미 다른 단지가 쓰는 값이거나 같은 배치에서 다른 자연키가 먼저 차지한 값이면 채우지 않음
 - 실측(서울 2024-10): 매매 단지 1,899 중 1,530(80.6%)이 전월세와 동일 자연키. 지번 같고 이름만 다른 경우 1건(`(토지임대부아파트)` 접미). `aptSeq` 1개 → 자연키 여러 개 0건, 자연키 1개 → `aptSeq` 2개 1건
 
-### 5.8 mart — 매매 월별 집계
+### 5.8 mart — 매매 월별 집계 (V14 DROP, SDD-002 D9)
 
 공통 규칙
 - `is_canceled = false` 인 거래만 집계
@@ -471,7 +474,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 | `mart.trade_monthly_umd` | (deal_ym, bjd_cd) — `bjd_cd` 매칭된 거래만 집계. `sgg_cd` 는 단위 재계산용 일반 컬럼 |
 | `mart.trade_monthly_complex` | (deal_ym, complex_id, area_band) |
 
-### 5.9 mart — 전월세 월별 집계
+### 5.9 mart — 전월세 월별 집계 (V14 DROP, SDD-002 D9)
 
 공통 규칙: 임대 유형(`rent_type`)을 grain 에 포함. 평당 보증금 = `deposit / exclu_use_ar * 3.3058`.
 
@@ -539,7 +542,7 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 | V11 | `V11__create_molit_apt_rent_raw.sql` | `raw.molit_apt_rent_raw` |
 | V12 | `V12__create_apt_rent.sql` | `core.apt_rent` |
 | V13 | `V13__create_rent_mart.sql` | 전월세 mart 3종 |
-| (후속) V14~ | | 법정동 연간 갱신, 교차 지표 |
+| V14~V20 | | 주거 유형 확장 ([SDD-002](002-housing-type-expansion.md) §7). 법정동 연간 갱신은 그 뒤 버전 |
 
 설정 (`ziplog-batch` 의 application.yaml. api 는 `flyway.enabled: false` 에 `ddl-auto: validate` 만)
 ```yaml
@@ -569,7 +572,7 @@ spring:
 |---|---|---|---|
 | O1 | ~~매매 API 에 `aptSeq`/법정동코드/도로명 없음~~ | **결정(2026-11-22): 상세 API 활용신청 안 함.** 자연키 `(sgg_cd, umd_nm, jibun, apt_nm)` 로 단지 식별 | 종결 |
 | O2 | 매매/전월세 간 `apt_nm` 표기 차이로 같은 단지가 두 개로 갈라질 수 있음 | **측정 완료(서울 2024-10)**: 같은 지번에서 이름만 다른 경우 1건. 자연키 매칭 유지 | 장기 이력(단지명 변경) 적재 후 재측정 |
-| O6 | 전세가율(전세 중위 보증금 ÷ 매매 중위가), 월세 전환율 | 미구현. `trade_monthly_complex` 와 `rent_monthly_complex` 가 같은 grain(월·단지·면적대)이라 조인으로 산출 가능 | 화면 요구사항 확정 시 mart 추가 여부 결정 |
+| O6 | 전세가율(전세 중위 보증금 ÷ 매매 중위가), 월세 전환율 | 미구현. `trade_monthly_complex` 와 `rent_monthly_complex` 가 같은 grain(월·단지·면적대)이라 조인으로 산출 가능 | 종결: mart 없이 core 직접 집계 (SDD-002 D9, API.md §3.5·§8) |
 | O3 | 2006년대 초기 데이터의 필드 구성/공백 패턴이 최근과 다를 수 있음 | raw 는 전부 VARCHAR 이라 영향 없음 | core 변환 구현 시 연도별 샘플 검증 |
 | O5 | 법정동 CSV 는 현존 코드만 포함 → 2006년 이후 폐지·개명된 동 이름의 과거 거래는 `bjd_cd` 매칭 실패 가능 | `bjd_cd` NULL 로 적재, 법정동 mart 에서 제외 | 전체 이력 적재 후 매칭 실패 건수 확인 → 필요 시 별칭(구 동명→현 코드) 매핑 테이블 추가 |
 | O4 | ~~DB 접속 정보 미설정~~ | 로컬: `compose.yaml` 의 postgres:17 (`localhost:5434`, ziplog/ziplog). `DB_URL`/`DB_USERNAME`/`DB_PASSWORD` 로 덮어쓰기 가능 | 종결 |
