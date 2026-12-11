@@ -1018,7 +1018,7 @@ API 는 요청 테이블에 넣기만 하고, 실제 수집은 `ziplog-batch` �
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `requestId` | Long | 요청 ID |
+| `requestId` | Long | 요청 ID (`raw.collect_request.collect_request_id`) |
 | `status` | String | `PENDING` |
 | `unitCount` | Integer | 수집 단위 수 (종류 × 구 × 월) |
 | `requestedAt` | String | 요청 시각 |
@@ -1258,4 +1258,4 @@ Content-Type: application/json
 | API-O10 | 관리자 인증 방식 (2차) | 제안: `X-Admin-Key` 헤더 + `.env` 관리자 키, 외부 프록시에서 `/api/admin/**` 차단. Spring Security 도입 범위는 2차에서 결정 |
 | API-O11 | 설정을 DB 에 두면 API 가 쓰는 테이블이 **재수집 요청 테이블 외에 하나 더** 생긴다. TRD A4("API 는 요청 테이블에만 쓴다")와 어긋난다 | 2차에서 설정 테이블 추가 시 TRD A4 를 "요청·설정 테이블" 로 갱신. 스키마는 SDD 에 추가 |
 | API-O12 | 크기·보증금 구간을 조회 시점에 판정하면 인덱스를 못 탈 수 있다. core 에 구간 컬럼을 두면 경계 변경 시 재계산이 필요하다 | API-O4 측정과 함께 결정. 구간 컬럼을 두면 5.2 의 구간 경계 변경은 재계산 배치와 묶는다 |
-| API-O13 | 재수집 요청 테이블 스키마와 `raw.collect_job` 연결 방법 (6.2·6.3 의 `source`, 단위 수 집계 근거) | SDD-003 (수집 파이프라인, TRD §1.5) |
+| API-O13 | 재수집 요청 테이블 스키마와 `raw.collect_job` 연결 방법 (6.2·6.3 의 `source`, 단위 수 집계 근거) | **해소** (SDD-003 §4): `raw.collect_request` (`requestId = collect_request_id`), `raw.collect_job.collect_request_id` 로 단위 결과 연결 |
