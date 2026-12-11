@@ -14,7 +14,8 @@
 
 | 계층 | 테이블 | 컬럼 수 | 설명 |
 |---|---|---|---|
-| 원천 | `raw.collect_job` | 15 | 수집 단위 로그. 단위 = (API 종류 6종, 시군구, 계약년월), 1 job = 1 스냅샷 |
+| 원천 | `raw.collect_job` | 16 | 수집 단위 로그. 단위 = (API 종류 6종, 시군구, 계약년월), 1 job = 1 스냅샷 |
+| 원천 | `raw.collect_request` | 14 | 수집 요청. 수동·정기 수집 모두 이 테이블에 등록되고 batch 폴링이 1건씩 실행한다. 단위 = 종류 × 구 × 월 |
 | 원천 | `raw.molit_apt_rent_raw` | 29 | 국토교통부(MOLIT) 아파트 전월세 실거래가 원본 (RTMSDataSvcAptRent). API 필드 1:1, 받은 값 그대로 |
 | 원천 | `raw.molit_apt_trade_raw` | 24 | 국토교통부(MOLIT) 아파트 매매 실거래가 원본 (RTMSDataSvcAptTrade). API 필드 1:1, 받은 값 그대로 |
 | 원천 | `raw.molit_offi_rent_raw` | 22 | 국토교통부(MOLIT) 오피스텔 전월세 실거래가 원본 (RTMSDataSvcOffiRent). API 필드 1:1, 받은 값 그대로 |
@@ -45,6 +46,7 @@ erDiagram
     raw_collect_job ||--o{ raw_molit_offi_trade_raw : "collect_job_id"
     raw_collect_job ||--o{ raw_molit_rh_rent_raw : "collect_job_id"
     raw_collect_job ||--o{ raw_molit_rh_trade_raw : "collect_job_id"
+    raw_collect_request ||--o{ raw_collect_job : "collect_request_id"
     raw_molit_apt_trade_raw ||..o| core_trade : "raw_id (APT)"
     raw_molit_rh_trade_raw ||..o| core_trade : "raw_id (VILLA)"
     raw_molit_offi_trade_raw ||..o| core_trade : "raw_id (OFFICETEL)"
@@ -55,6 +57,10 @@ erDiagram
     raw_collect_job["raw.collect_job"] {
         bigint collect_job_id PK
         varchar(5) lawd_cd FK
+        bigint collect_request_id FK
+    }
+    raw_collect_request["raw.collect_request"] {
+        bigint collect_request_id PK
     }
     raw_molit_apt_rent_raw["raw.molit_apt_rent_raw"] {
         bigint raw_id PK
@@ -133,6 +139,7 @@ erDiagram
     raw_collect_job ||--o{ raw_molit_offi_trade_raw : "collect_job_id"
     raw_collect_job ||--o{ raw_molit_rh_rent_raw : "collect_job_id"
     raw_collect_job ||--o{ raw_molit_rh_trade_raw : "collect_job_id"
+    raw_collect_request ||--o{ raw_collect_job : "collect_request_id"
     raw_molit_apt_trade_raw ||..o| core_trade : "raw_id (APT)"
     raw_molit_rh_trade_raw ||..o| core_trade : "raw_id (VILLA)"
     raw_molit_offi_trade_raw ||..o| core_trade : "raw_id (OFFICETEL)"
@@ -156,6 +163,23 @@ erDiagram
         timestamptz started_at "NOT NULL. 수집 시작 시각"
         timestamptz finished_at "수집 종료 시각"
         timestamptz core_applied_at "core 반영 시각 (NULL 이면 미반영)"
+        bigint collect_request_id FK "이 단위를 실행한 수집 요청 ID (V21 이전 행은 NULL)"
+    }
+    raw_collect_request["raw.collect_request"] {
+        bigint collect_request_id PK "수집 요청 ID (API requestId)"
+        varchar(20) source "NOT NULL. 요청 출처 (MANUAL: 실행 인자·관리자 API, SCHEDULED: 정기 수집)"
+        varchar(20) status "NOT NULL. 요청 상태 (PENDING/RUNNING/DONE/FAILED). 단위가 하나라도 FAILED 면 FAILED"
+        _varchar data_types "NOT NULL. 수집 API 종류 목록 (collect_job.api_type 코드)"
+        _varchar sgg_cds "NOT NULL. 수집 시군구코드 목록 (등록 시 펼친 실제 구 목록)"
+        varchar(6) from_ym "NOT NULL. 수집 시작 계약년월 YYYYMM"
+        varchar(6) to_ym "NOT NULL. 수집 끝 계약년월 YYYYMM (포함)"
+        varchar(200) reason "요청 사유"
+        integer unit_count "NOT NULL. 수집 단위 수 = 종류 수 × 구 수 × 개월 수"
+        bigint batch_job_execution_id "Spring Batch Job 실행 ID (느슨한 참조)"
+        text error_message "요청 단위 실패 사유 (한도 초과, 재기동 중단, 실패 단위 수 등)"
+        timestamptz requested_at "NOT NULL. 등록 시각"
+        timestamptz started_at "실행 시작 시각"
+        timestamptz finished_at "실행 종료 시각"
     }
     raw_molit_apt_rent_raw["raw.molit_apt_rent_raw"] {
         bigint raw_id PK "원본 행 ID"

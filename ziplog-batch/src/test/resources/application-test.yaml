@@ -1,0 +1,9 @@
+# 테스트 전용 DB. 로컬 적재 데이터(ziplog)를 건드리지 않도록 따로 둔다. 없으면 TestDatabase 가 만든다
+spring:
+  datasource:
+    url: ${TEST_DB_URL:jdbc:postgresql://localhost:5434/ziplog_batch_test}
+ziplog:
+  collect:
+    worker-enabled: false             # 기동 정리·폴링·정기 수집을 끄고 테스트에서 직접 호출한다
+    retry:
+      initial-backoff: 1ms

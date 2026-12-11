@@ -542,7 +542,8 @@ API 필드 컬럼 (전부 `VARCHAR`, NULL 허용, 원문 그대로)
 | V11 | `V11__create_molit_apt_rent_raw.sql` | `raw.molit_apt_rent_raw` |
 | V12 | `V12__create_apt_rent.sql` | `core.apt_rent` |
 | V13 | `V13__create_rent_mart.sql` | 전월세 mart 3종 |
-| V14~V20 | | 주거 유형 확장 ([SDD-002](002-housing-type-expansion.md) §7). 법정동 연간 갱신은 그 뒤 버전 |
+| V14~V20 | | 주거 유형 확장 ([SDD-002](002-housing-type-expansion.md) §7) |
+| V21 | `V21__create_collect_request.sql` | 수집 요청 `raw.collect_request` + `collect_job.collect_request_id` ([SDD-003](003-collect-pipeline.md) §4). 법정동 연간 갱신은 그 뒤 버전 |
 
 설정 (`ziplog-batch` 의 application.yaml. api 는 `flyway.enabled: false` 에 `ddl-auto: validate` 만)
 ```yaml
@@ -584,7 +585,7 @@ spring:
 - [x] 빈 PostgreSQL 에 기동 시 V1~V10 이 순서대로 적용되고 `flyway_schema_history` 에 기록된다
 - [x] `core.legal_dong` 에 20,561행, `core.region` 에 25행이 존재한다
 - [x] 샘플 거래(강남·송파 2024-10, 563건)의 `bjd_cd` 매칭률 100%
-- [ ] Spring Batch 메타 테이블이 Flyway 로 생성되고, `initialize-schema=never` 상태에서 Job 실행이 가능하다
+- [x] Spring Batch 메타 테이블이 Flyway 로 생성되고, `initialize-schema=never` 상태에서 Job 실행이 가능하다 (SDD-003 구현, 2026-12-11)
 - [x] 실측 응답(서울 25개 구 2024-10 매매 3,941건)을 raw 에 적재 시 컬럼 누락·길이 오류 없이 들어간다
 - [x] 동일 단위를 두 번 수집 후 core 반영 시 core 행 수가 증가하지 않고 최신 스냅샷 기준으로 교체된다 (강남·송파 재수집: raw 4,504 / core 3,941)
 - [x] 서울 25개 구 2024-10 전월세 20,546건이 raw→core→mart 로 적재되고 `bjd_cd` 매칭률 100%

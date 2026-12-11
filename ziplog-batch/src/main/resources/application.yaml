@@ -3,9 +3,6 @@ spring:
     name: ziplog-batch
   config:
     import: optional:file:.env[.properties]
-  # 스케줄러·actuator 구현 전까지는 마이그레이션만 적용하고 종료한다
-  main:
-    web-application-type: none
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5434/ziplog}
     username: ${DB_USERNAME:ziplog}
@@ -15,6 +12,38 @@ spring:
     locations: classpath:db/migration
   batch:
     jdbc:
-      initialize-schema: never
+      initialize-schema: never        # 메타 테이블은 Flyway V2
     job:
-      enabled: false
+      enabled: false                  # 기동 시 Job 자동 실행 안 함. 폴링이 JobOperator 로 실행
+  task:
+    scheduling:
+      pool:
+        size: 2                       # 폴링이 긴 Job 을 도는 동안에도 정기 요청 등록 (SDD-003 D15)
+
+# 상주 프로세스는 actuator(health) 만 연다 (TRD A11). api 앱(8080)과 겹치지 않게 8081
+server:
+  port: 8081
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+ziplog:
+  collect:
+    worker-enabled: true              # 수동 등록 모드(--collect.request)에서는 false 로 바뀐다
+    base-url: https://apis.data.go.kr/1613000
+    num-of-rows: 1000
+    poll-delay: 60s
+    poll-initial-delay: 10s
+    zone: Asia/Seoul
+    daily-cron: "0 0 4 * * *"
+    daily-months: 3
+    monthly-months: 12                # 매월 1일
+    max-units-per-request: 1000       # 수동 요청만 적용
+    retry:
+      max-retries: 3                  # 1s / 2s / 4s
+      initial-backoff: 1s
+    timeout:
+      connect: 5s
+      read: 30s

@@ -3,7 +3,7 @@
 서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드.
 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 수집해 **원천(raw) → 정제(core)** 로 적재한다. 화면 API 는 core 를 직접 집계한다 (집계 `mart` 테이블은 MVP 에 없음).
 
-> 현재 단계: **DB 모델링 완료** (Flyway V1~V20), Gradle 멀티모듈(`ziplog-db / api / batch`). 수집 배치·API 는 아직 구현 전이라, batch 앱을 실행하면 스키마와 기준정보(법정동·수집 대상 구)만 생성된다.
+> 현재 단계: **DB 모델링 완료** (Flyway V1~V21), Gradle 멀티모듈(`ziplog-db / api / batch`), **수집(API → raw) 구현** (SDD-003 1단계). raw → core 정제와 조회 API 는 아직 구현 전이다.
 
 ## 기술 스택
 
@@ -45,7 +45,7 @@ Copy-Item .env.sample .env
 인증키 주의사항
 - 공공데이터포털 마이페이지의 **"일반 인증키(Encoding)"** 값을 그대로 붙여넣는다.
 - Encoding 키(`%` 포함)는 **추가 URL 인코딩 없이** 쿼리스트링에 붙인다. 다시 인코딩하면 `SERVICE_KEY_IS_NOT_REGISTERED_ERROR` 가 난다.
-- 활용신청 필요 API (각 일일 10,000건): 아파트 [매매](https://www.data.go.kr/data/15126469/openapi.do)·[전월세](https://www.data.go.kr/data/15126474/openapi.do), 국토교통부 연립다세대 매매·전월세, 오피스텔 매매·전월세 실거래가 (공공데이터포털에서 이름으로 검색)
+- 활용신청 필요 API (각 일일 10,000건): 아파트 [매매](https://www.data.go.kr/data/15126469/openapi.do)·[전월세](https://www.data.go.kr/data/15126474/openapi.do), 연립다세대 [매매](https://www.data.go.kr/data/15126467/openapi.do)·[전월세](https://www.data.go.kr/data/15126473/openapi.do), 오피스텔 [매매](https://www.data.go.kr/data/15126464/openapi.do)·[전월세](https://www.data.go.kr/data/15126475/openapi.do) (주소는 `.env.sample` 과 같다)
 
 ### 2. DB 실행
 
@@ -61,7 +61,7 @@ docker compose up -d
 실행 앱은 두 개다. **마이그레이션은 batch 만 적용**하므로 batch 를 먼저 실행한다.
 
 ```bash
-# 1) batch: Flyway 마이그레이션 적용 후 종료 (수집 스케줄러 구현 전까지)
+# 1) batch: 상주 프로세스. Flyway migrate → 1분마다 수집 요청 폴링, 매일 04:00 정기 수집. health: localhost:8081/actuator/health
 ./gradlew :ziplog-batch:bootRun
 
 # 2) api: 조회 API (localhost:8080). 마이그레이션은 하지 않고 JPA validate 만
@@ -73,8 +73,21 @@ docker compose up -d
 batch 기동 로그에 아래가 보이면 성공 (이미 적용된 DB 면 `Schema "public" is up to date`):
 
 ```
-Successfully applied 20 migrations to schema "public", now at version v20
+Successfully applied 21 migrations to schema "public", now at version v21
 ```
+
+### 수동 수집 요청 (백필·재수집)
+
+상주 batch 가 떠 있는 상태에서 **다른 터미널**에서 요청만 등록한다. 등록 모드는 웹·스케줄러 없이 요청을 INSERT 하고 바로 종료하며, 실행은 상주 batch 가 1분 안에 가져간다 (SDD-003 §7).
+
+```bash
+# 형식 {종류 콤마|ALL}:{구 콤마|ALL}:{시작 yyyy-MM}:{끝 yyyy-MM}
+./gradlew :ziplog-batch:bootRun --args='--collect.request=APT_TRADE,APT_RENT:11680:2024-01:2024-12 --collect.reason=재수집'
+```
+
+- 종류: `APT_TRADE, APT_RENT, RH_TRADE, RH_RENT, OFFI_TRADE, OFFI_RENT`. 한 요청은 단위(종류 × 구 × 월) 1,000개까지
+- 진행 중 요청과 범위가 겹치면 거절된다. 결과는 `raw.collect_request`(요청), `raw.collect_job`(단위) 에서 본다
+- **API 당 일일 10,000건 한도**가 있다. 등록 로그의 "예상 호출 수" 를 확인한다
 
 두 앱 모두 레포 루트의 `.env` 를 읽는다 (`bootRun` 작업 디렉터리가 루트로 고정돼 있다).
 
@@ -85,7 +98,7 @@ docker exec -it ziplog-db psql -U ziplog -d ziplog
 ```
 
 ```sql
--- 마이그레이션 이력 (V1~V20)
+-- 마이그레이션 이력 (V1~V21)
 SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;
 
 -- 기준정보: 법정동 20,561행, 수집 대상 서울 25개 구
@@ -104,7 +117,7 @@ IntelliJ Database 탭에서 `localhost:5434 / ziplog` 로 연결하면 컬럼 �
 ```bash
 docker compose down -v   # 볼륨까지 삭제
 docker compose up -d
-./gradlew :ziplog-batch:bootRun   # V1~V20 다시 적용
+./gradlew :ziplog-batch:bootRun   # V1~V21 다시 적용
 ```
 
 ## 데이터 구조
@@ -133,7 +146,7 @@ ziplog-BE
 │   └── erd/README.md                    # Mermaid ERD (scripts/gen_erd.py 로 생성)
 ├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
 ├── ziplog-db                            # Flyway 마이그레이션 SQL 만 (실행 코드 없음)
-│   └── src/main/resources/db/migration/V1__ ~ V20__*.sql
+│   └── src/main/resources/db/migration/V1__ ~ V21__*.sql
 ├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함
 │   └── src/main/java/com/ziplog/api
 └── ziplog-batch                         # 실행 앱: 수집·정제·집계 (Spring Batch), migrate 실행
@@ -144,7 +157,7 @@ ziplog-BE
 
 ## 마이그레이션 규칙
 
-- 적용된 마이그레이션 파일은 **수정하지 않는다.** 변경은 새 버전(`V21__...`)으로 추가
+- 적용된 마이그레이션 파일은 **수정하지 않는다.** 변경은 새 버전(`V22__...`)으로 추가
 - JPA `ddl-auto: validate` — 엔티티와 스키마가 다르면 기동 실패
 - 모든 테이블·컬럼에 한글 `COMMENT` 를 단다
 - 법정동 연간 갱신: 새 CSV 수령 시 새 버전 마이그레이션으로 upsert, 사라진 코드는 `is_active=false` (삭제 금지)
@@ -156,5 +169,6 @@ ziplog-BE
 | `Connection refused ... 5434` | Docker Desktop 또는 `ziplog-db` 컨테이너가 꺼져 있음 → `docker compose up -d` |
 | `Port 5434 is already allocated` | 다른 컨테이너가 사용 중 → `compose.yaml` 포트와 `DB_URL` 을 함께 변경 |
 | `Validate failed: Migration checksum mismatch` | 이미 적용된 마이그레이션 파일이 수정됨 → 로컬이면 [DB 초기화](#db-초기화-데이터까지-모두-삭제), 아니면 수정 되돌리고 새 버전으로 추가 |
+| `Port 8081 was already in use` (batch) | 상주 batch 가 이미 떠 있음. 수동 요청 등록은 `--collect.request` 로 실행하면 웹을 열지 않는다 |
 | `Port 8080 was already in use` | 다른 앱이 8080 사용 중 → `./gradlew :ziplog-api:bootRun --args='--server.port=8081'` |
 | api 기동 시 `Schema-validation: missing table` | 마이그레이션이 안 된 DB → `./gradlew :ziplog-batch:bootRun` 먼저 실행 |

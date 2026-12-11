@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | Draft (리뷰 대기). 1단계(수집)만 확정, 2단계(정제)는 §10 에 자리만 둔다 |
+| 상태 | **1단계(수집) 구현 완료** (V21, 2026-12-11). 36개월 백필은 실행 전 확인 대기. 2단계(정제)는 §10 에 자리만 둔다 |
 | 작성일 | 2026-12-11 |
 | 범위 | 국토교통부 실거래 API 6종 → `raw` 적재. 재수집 요청 테이블, 폴링, 정기 수집, 수동 요청, 실패·한도 처리, 초기 백필 |
 | 스택 | Spring Batch 6 (`ziplog-batch`), `RestClient`, `JdbcTemplate`, PostgreSQL 17, Flyway |
@@ -71,7 +71,7 @@ sequenceDiagram
 | D2 | 요청 테이블은 **`raw.collect_request`**. `data_types`·`sgg_cds` 는 `VARCHAR[]` 이고, "구 전체" 요청은 등록할 때 **실제 구 목록으로 펼쳐** 저장한다. `unit_count` 를 저장하고, `raw.collect_job.collect_request_id` 로 단위 결과와 잇는다 | `collect_job` 옆에 둔다. 단위를 행으로 펼치면 백필 요청 하나에 수천 행이 생긴다. 등록 시점에 범위를 고정해야 나중에 `region` 이 바뀌어도 요청 내용이 같다 |
 | D3 | **요청 1건 = JobExecution 1개.** `collectJob`(JobParameters `requestId`) 의 Step 하나에서 **Tasklet** 이 단위를 순서대로 처리한다 | 실패·재시작 경계가 단위(한 번에 다 받아야 유효한 스냅샷)라 chunk 의 chunk 단위 커밋·재시작·항목 skip 을 쓸 곳이 없다. 페이지가 이미 1,000행이라 페이지마다 `batchUpdate` 가 곧 chunk 다. 단위별 JobExecution 은 백필에서 메타 테이블만 키운다 |
 | D4 | Tasklet 은 `execute()` 한 번에 **단위 하나**를 처리하고 `CONTINUABLE` 을 돌려준다. `collect_job` 상태 변경과 페이지 적재는 각각 **별도 트랜잭션**으로 바로 커밋한다 | 단위 전체를 Step 트랜잭션 하나로 묶으면 실패 시 FAILED 기록까지 롤백되고 RUNNING 이 밖에서 안 보인다 |
-| D5 | 정기 수집: **매일 04:00 KST 최근 3개월**(이번 달 포함), **매월 1일에는 최근 12개월**(3개월 요청을 대신함). 6종 전부, `collect_enabled` 구 전부. cron·개월 수는 설정값 | 신고 지연(30일)과 사후 해제를 반영한다 (SDD-001 §6). 하루 450단위, API 당 약 100~150회 호출로 한도(10,000)에 여유가 있다 |
+| D5 | 정기 수집: **매일 04:00 KST 최근 3개월**(이번 달 포함), **매월 1일에는 최근 12개월**(3개월 요청을 대신함). 6종 전부, `collect_enabled` 구 전부. cron·개월 수는 설정값. **정기 요청에는 단위 한도(§5.1)를 적용하지 않는다** (구현 시 확정: 매월 1일 요청은 6종 × 25개 구 × 12개월 = 1,800단위로 한도 1,000 을 넘는다. API 당 300단위라 일일 한도에는 여유) | 신고 지연(30일)과 사후 해제를 반영한다 (SDD-001 §6). 하루 450단위, API 당 약 100~150회 호출로 한도(10,000)에 여유가 있다 |
 | D6 | 정기 요청이 PENDING/RUNNING 요청과 **같은 단위를 하나라도** 포함하면 그날 정기 요청은 **건너뛰고 warn 로그**만 남긴다 | 같은 단위를 두 번 호출하지 않는다. 다음 날 정기 수집이 다시 덮는다. 겹치는 단위만 빼면 요청이 직사각형 범위(D2)로 표현되지 않는다 |
 | D7 | 수동 요청(백필·재수집)은 **batch 실행 인자로 등록**한다: `--collect.request=…`. 관리자 API(6.1)와 같은 검증을 거쳐 MANUAL 요청을 INSERT 하고 **바로 종료**한다. 이 모드에서는 스케줄러·웹을 켜지 않는다 | 관리자 API 는 2차다. psql 직접 INSERT 는 단위 한도·겹침 검사를 사람이 챙겨야 한다. 실행 경로는 정기 수집과 같은 요청 테이블 하나다 (TRD A10) |
 | D8 | 페이지 호출은 타임아웃·연결 오류·5xx 에 **1s / 2s / 4s 백오프로 최대 3회 재시도**한다. 그래도 실패하거나 `resultCode ≠ 000` 이면 **그 단위만 FAILED** 로 두고 다음 단위로 간다. 요청은 단위가 하나라도 FAILED 면 FAILED | 일시 오류는 재시도로 넘긴다. 한 단위 실패가 나머지 수집을 막지 않는다. 실패한 단위는 6.4 로 찾아 다시 요청한다 |
@@ -80,7 +80,7 @@ sequenceDiagram
 | D11 | 응답은 **JDK StAX 범용 파서**로 `<item>` 을 `Map<필드, 원문>` 으로 읽고, **`MolitApiType` enum** 이 가진 "API 필드 → raw 컬럼" 목록으로 INSERT 를 만든다. 목록에 없는 새 필드는 warn 로그만 남긴다 | raw 는 전부 VARCHAR 원문이라 응답 DTO 6개가 주는 이점이 없다. 새 필드는 새 마이그레이션으로 컬럼을 추가한다 (SDD-001 §5.3) |
 | D12 | 초기 백필은 **최근 36개월 × 6종 × 25개 구 = 5,400단위**. 종류별 요청 6건(각 900단위)으로 넣는다. 전체 이력은 후속 (O4) | 화면은 추이 24개월 + 집계 12개월이다. API 당 약 900단위, 최대 2천 회 호출이라 하루에 끝난다. **실행 전에 범위·예상 호출 수를 보여 주고 확인받는다** (CLAUDE.md) |
 | D13 | 테스트는 **실제 응답 XML 픽스처 + `MockRestServiceServer` + 실제 PostgreSQL**. CI 에서 실제 API 는 부르지 않는다 | CI 에 인증키가 없다. 상태 전이·SQL 은 실제 DB 로 검증한다 (컨벤션 §14) |
-| D14 | `spring-boot-starter-batch` → **`spring-boot-starter-batch-jdbc`** 로 바꿔 JobRepository 를 DB(V2 메타 테이블)에 둔다. actuator + webmvc 를 넣고 **management 포트 8081**, `web-application-type: none` 을 해제한다 | SDD-006 O1·O2 해소. Boot 4 의 `starter-batch` 에는 JDBC JobRepository 자동 구성이 없다 |
+| D14 | `spring-boot-starter-batch` → **`spring-boot-starter-batch-jdbc`** 로 바꿔 JobRepository 를 DB(V2 메타 테이블)에 둔다. actuator + webmvc 를 넣고 `web-application-type: none` 을 해제한다. **포트는 `server.port: 8081` 하나** (구현 시 변경: management 포트만 따로 열면 앱 포트가 기본 8080 으로 같이 열려 api 와 겹친다) | SDD-006 O1·O2 해소. Boot 4 의 `starter-batch` 에는 JDBC JobRepository 자동 구성이 없다 |
 | D15 | 스케줄러 스레드 풀은 **2개**. 폴링이 긴 백필을 실행하는 동안에도 04:00 정기 요청 등록이 막히지 않는다. 시간대는 **Asia/Seoul** | 기본 풀(1개)이면 폴링 스레드가 Job 을 끝낼 때까지 cron 이 밀린다 |
 
 ---
@@ -139,7 +139,7 @@ SDD-002 의 V14~V20 다음 번호다.
 | `data_types` 가 6종 코드 안에 있고 비어 있지 않다 | 거절 (2차 API: `COMMON-001`) |
 | `sgg_cds` 가 `core.region` 에 있다. 생략하면 `collect_enabled = true` 구 전체 | 거절 (`COMMON-001`) |
 | `from_ym ≤ to_ym ≤ 이번 달(KST)`, `from_ym` 이 요청한 종류들의 제공 시작월 이후 | 거절 (`COMMON-001`) |
-| `unit_count ≤ 1,000` (설정 `max-units-per-request`) | 거절 (`COLLECT-002`) |
+| `unit_count ≤ 1,000` (설정 `max-units-per-request`). **수동 요청만** (정기는 D5) | 거절 (`COLLECT-002`) |
 | PENDING/RUNNING 요청과 겹치지 않는다: `data_types && ? AND sgg_cds && ? AND from_ym <= ?to AND to_ym >= ?from` | 수동: 거절 (`COLLECT-003`) / 정기: 건너뛰고 warn (D6) |
 
 ### 5.2 단위 펼치기와 순서
@@ -208,36 +208,38 @@ INSERT SQL 은 `fields` 로 만들고 `CollectSql` 에 템플릿만 둔다.
 ## 8. 설정
 
 ```yaml
-# ziplog-batch application.yaml (추가분)
+# ziplog-batch application.yaml (구현)
 spring:
-  main:
-    web-application-type: servlet     # none 해제 (D14)
   batch:
     jdbc:
       initialize-schema: never        # 메타 테이블은 Flyway V2
+    job:
+      enabled: false                  # 기동 시 Job 자동 실행 안 함
   task:
     scheduling:
       pool:
         size: 2                       # D15
+server:
+  port: 8081                          # D14. web-application-type: none 은 지웠다
 management:
-  server:
-    port: 8081
   endpoints:
     web:
       exposure:
         include: health
 ziplog:
   collect:
+    worker-enabled: true              # 수동 등록 모드(--collect.request)에서는 false 로 바뀐다
     base-url: https://apis.data.go.kr/1613000
     num-of-rows: 1000
     poll-delay: 60s
+    poll-initial-delay: 10s
     zone: Asia/Seoul
     daily-cron: "0 0 4 * * *"
     daily-months: 3
     monthly-months: 12               # 매월 1일
-    max-units-per-request: 1000
+    max-units-per-request: 1000      # 수동 요청만
     retry:
-      max-attempts: 3
+      max-retries: 3                 # 첫 호출 뒤 재시도 횟수 (1s / 2s / 4s)
       initial-backoff: 1s
     timeout:
       connect: 5s
@@ -264,7 +266,12 @@ ziplog:
 | `CollectUnitTasklet` | 단위 하나 수집 (§5.3) |
 | `CollectRepository` | `JdbcTemplate`: 요청·`collect_job` 상태, raw `batchUpdate` |
 | `CollectSql` | SQL 텍스트 블록 상수 |
-| `CollectStartupRecovery` | 기동 시 RUNNING 정리 (D10) |
+| `CollectStartupRecovery` | 기동 시 RUNNING 정리 (D10). `SmartInitializingSingleton` 이라 Flyway 적용 뒤, 스케줄러 시작 전에 돈다 |
+| `CollectUnitService` | 단위 하나 수집 (§5.3). `collect_job` 상태·페이지 적재를 `REQUIRES_NEW` 로 바로 커밋 (D4) |
+| `CollectJobListener` | Job 시작 시 `batch_job_execution_id` 기록, 종료 시 요청 DONE / FAILED (§5.4) |
+| `MolitPage`, `CollectProperties` | 응답 한 페이지 / `ziplog.collect` 설정 |
+
+구현 패키지: `collect.{client, command, dto, job, repository, scheduler, service}`, `common.{config, exception}`. 폴링·정기 수집·기동 정리는 `ziplog.collect.worker-enabled=true`(상주 모드)에서만 켜진다. 수동 등록 모드는 이 값을 false 로 바꾸므로 **돌고 있는 상주 batch 의 RUNNING 요청을 건드리지 않는다**.
 
 로깅 AOP 는 batch 에 두지 않는다 (TRD A12). 단위마다 건수 로그만 남긴다.
 
@@ -284,12 +291,28 @@ ziplog:
 
 ## 11. 수용 기준 (구현 시 확인)
 
-- [ ] `./gradlew build` 통과. 파서 6종 픽스처, 페이징·`item_no`, 재시도, 한도 초과 중단, 단위 FAILED 후 계속, 등록 검증·겹침 거절, 정기 요청 건너뛰기, 기동 시 RUNNING 정리 테스트
-- [ ] 빈 DB 에서 V1~V21 적용, `collectJob` 실행 시 Spring Batch 메타 테이블(V2)에 실행이 기록된다 (SDD-006 O1, SDD-001 §10 미체크 항목 해소)
-- [ ] `:ziplog-batch:bootRun` 이 상주하고 `GET localhost:8081/actuator/health` 가 `UP`
-- [ ] 로컬 실측: 강남구 2024-10 6종 요청(약 12회 호출) → `collect_job` 6행 SUCCESS, `loaded_count = total_count`, 신규 4종 건수가 SDD-002 §2.1 실측(44 / 581 / 86 / 289)과 같다
+- [x] `./gradlew build` 통과. 파서 6종 픽스처, 페이징·`item_no`, 재시도, 한도 초과 중단, 단위 FAILED 후 계속, 등록 검증·겹침 거절, 정기 요청 건너뛰기, 기동 시 RUNNING 정리 테스트 (batch 30개. 테스트는 로컬 적재 DB 와 따로 `ziplog_batch_test` 를 자동 생성해 쓴다)
+- [x] 빈 DB 에서 V1~V21 적용, `collectJob` 실행 시 Spring Batch 메타 테이블(V2)에 실행이 기록된다 (SDD-006 O1, SDD-001 §10 미체크 항목 해소) — 테스트 DB·로컬 DB 모두 `batch_job_execution` COMPLETED 확인
+- [x] `:ziplog-batch:bootRun` 이 상주하고 `GET localhost:8081/actuator/health` 가 `UP`
+- [x] 로컬 실측: 강남구 2024-10 6종 요청 → `collect_job` 6행 SUCCESS, `loaded_count = total_count`, 신규 4종 건수가 SDD-002 §2.1 실측(44 / 581 / 86 / 289)과 같다 (§11.1)
 - [ ] 백필 36개월: 실행 전 확인받고 실행, 종류별 단위 수·호출 수·소요 시간·FAILED 단위를 이 문서에 기록
-- [ ] 정기 수집이 04:00 에 요청을 만들고 처리된다 (cron 을 앞당겨 로컬 확인)
+- [ ] 정기 수집이 04:00 에 요청을 만들고 처리된다 (cron 을 앞당겨 로컬 확인) — **미검증**. 등록 규칙(1일 12개월·그 외 3개월·겹침 건너뛰기)은 통합 테스트로만 확인. 실제로 돌리면 약 450단위를 호출하므로 백필과 함께 확인받고 실행
+
+### 11.1 로컬 실측 (2026-12-11)
+
+`--collect.request=ALL:11680:2024-10:2024-10` 로 등록 → 상주 batch 폴링이 실행. 요청 1건 DONE, Job 실행 1건 COMPLETED, 소요 약 2초, **API 호출 7회**.
+
+| api_type | total_count | 페이지 | loaded_count |
+|---|---|---|---|
+| `APT_TRADE` | 305 | 1 | 305 |
+| `APT_RENT` | 1,730 | 2 | 1,730 |
+| `RH_TRADE` | 44 | 1 | 44 |
+| `RH_RENT` | 581 | 1 | 581 |
+| `OFFI_TRADE` | 86 | 1 | 86 |
+| `OFFI_RENT` | 289 | 1 | 289 |
+
+- 6종 모두 raw 컬럼에 없는 응답 필드가 없었다 (D11 warn 0건)
+- 등록 모드: 알 수 없는 종류 → `COMMON-001`, 종료 코드 1. 진행 중 요청과 겹침 → `COLLECT-003`
 
 ---
 
@@ -301,8 +324,8 @@ ziplog:
 | `docs/sdd/001-db-modeling.md` D13 | 초기 백필은 최근 36개월, 전체 이력은 후속 | 이 문서와 함께 |
 | `docs/sdd/006-multi-module.md` O1·O2 | SDD-003 D14 에서 해소 예정 | 이 문서와 함께 |
 | `docs/API.md` API-O13, §6.1 | 요청 테이블 = `raw.collect_request` (§4), `requestId = collect_request_id` | 이 문서와 함께 |
-| `CLAUDE.md`, `README.md` | batch 가 상주 프로세스로 바뀜, 수동 요청 명령, actuator 포트 | **구현 시** |
-| `docs/erd` | 재생성 | **구현 시** |
+| `CLAUDE.md`, `README.md` | batch 가 상주 프로세스로 바뀜, 수동 요청 명령, actuator 포트 | 반영 (구현 시) |
+| `docs/erd` | 재생성 (`raw.collect_request`) | 반영 (구현 시) |
 
 ---
 
