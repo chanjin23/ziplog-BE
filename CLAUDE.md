@@ -2,7 +2,7 @@
 
 서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 **원천(raw) → 정제(core)** 로 적재한다. 집계(`mart`) 스키마는 있지만 MVP 에는 테이블이 없다 (화면 API 가 core 를 직접 집계)
 
-- 현재 단계: **DB 모델링 완료** (Flyway V1~V20, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**. 수집 배치(Spring Batch)·API 는 미구현
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V21, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw) 구현** (SDD-003 1단계). raw → core 정제·조회 API 는 미구현
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), PostgreSQL 17, Flyway
 - 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
@@ -10,9 +10,10 @@
 
 ```bash
 docker compose up -d                                              # PostgreSQL → localhost:5434 (ziplog/ziplog/ziplog)
-./gradlew :ziplog-batch:bootRun                                   # Flyway migrate 적용 후 종료 (스케줄러 구현 전까지)
+./gradlew :ziplog-batch:bootRun                                   # 상주: migrate → 수집 요청 폴링(1분)·정기 수집(04:00). health :8081
+./gradlew :ziplog-batch:bootRun --args='--collect.request=ALL:11680:2024-10:2024-10'  # 수동 수집 요청 등록 후 종료
 ./gradlew :ziplog-api:bootRun                                     # API 앱 실행, migrate 안 함 (Windows: .\gradlew.bat)
-./gradlew build                                                   # 전체 모듈 빌드 + 테스트 (DB 기동 필요)
+./gradlew build                                                   # 전체 모듈 빌드 + 테스트 (DB 기동 필요. batch 테스트는 ziplog_batch_test DB 를 자동 생성해 쓴다)
 docker exec -it ziplog-db psql -U ziplog -d ziplog                # DB 접속
 python scripts/gen_erd.py                                         # docs/erd 재생성 (DB 기동 + 마이그레이션 적용 상태)
 ```

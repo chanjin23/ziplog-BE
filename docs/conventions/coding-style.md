@@ -22,10 +22,19 @@ com.ziplog.api                 # ziplog-api 모듈
 
 com.ziplog.batch               # ziplog-batch 모듈
 ├── collect      # 수집 배치: molit API 호출, raw 적재, core 반영
+│   ├── client       # MolitApiType, MolitApiClient, MolitXmlParser
+│   ├── command      # 실행 인자 수동 요청 등록 (--collect.request)
+│   ├── dto
+│   ├── job          # Spring Batch Job·Step·Tasklet·Listener
+│   ├── repository   # JdbcTemplate + CollectSql
+│   ├── scheduler    # @Scheduled 폴링·정기 수집, 기동 정리
+│   └── service
 └── common
+    ├── config
+    └── exception
 ```
 
-도메인 내부: `controller / dto / entity / mapper / repository / service` (필요한 것만 만든다). 검증 헬퍼는 `utils/XxxValidate`.
+도메인 내부: `controller / dto / entity / mapper / repository / service` (필요한 것만 만든다). batch 는 위처럼 `client / command / job / scheduler` 를 더 쓴다. 검증 헬퍼는 `utils/XxxValidate`.
 
 ## 2. 이름 규칙
 
@@ -312,7 +321,8 @@ class TradeServiceTest {
 - 테스트 클래스: `{대상}Test`, 메서드: `{메서드}_{success|fail}_{조건}`
 - `@DisplayName("{기능} : 성공|실패")` 한글로
 - `// given // when // then` 구역을 나눈다
-- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 사용 여부는 배치 구현 시 결정
+- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 는 쓰지 않는다: batch 테스트는 `IntegrationTestSupport` 를 상속하고, 로컬 적재 데이터와 섞이지 않게 테스트 전용 DB `ziplog_batch_test` 를 자동으로 만들어 쓴다 (`TEST_DB_URL` 로 바꿀 수 있음)
+- 외부 API 는 실제로 부르지 않는다: 클라이언트는 `MockRestServiceServer`, Job 은 `@MockitoBean` 클라이언트 + `src/test/resources/molit` 응답 픽스처
 
 ## 15. 주석과 포맷
 
