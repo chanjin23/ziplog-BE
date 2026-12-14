@@ -8,15 +8,18 @@
 **[변경]** 패키지 루트를 모듈별로 나눈다 (TRD A12). 모듈 안에서는 도메인별로 나누고, 각 도메인 아래는 계층별로 나눈다. 같은 모듈의 여러 도메인이 함께 쓰는 것은 그 모듈의 `common` 에 둔다. 모듈을 가로지르는 공통 모듈은 만들지 않는다 (TRD A7).
 
 ```
-com.ziplog.api                 # ziplog-api 모듈
-├── region       # legal_dong, region
-├── complex      # core.building (패키지명은 API-O7 에서 building 으로 확정 예정)
-├── trade        # core.trade
-├── rent         # core.rent
+com.ziplog.api                 # ziplog-api 모듈. 화면 리소스별 (SDD-004 D1)
+├── region       # /api/regions/** — legal_dong, region
+├── building     # /api/buildings/** — core.building
+├── budget       # /api/budget-recommendations
+├── meta         # /api/meta — 설정값·기준일
+├── stat         # 공용 집계: 필터 해석, 기간, Stat·DealCards·JeonseRatio (core.trade, core.rent)
 └── common
     ├── aop
-    ├── config
+    ├── code         # 코드값 enum (HouseType, DealType …, §5)
+    ├── config       # SettingProperties 등
     ├── converter
+    ├── dto          # PageResponse, 공통 필터 요청 DTO
     ├── exception
     └── util
 
@@ -116,19 +119,30 @@ public class Building {
 
 ## 5. enum 과 Converter
 
-DB 에는 영문 코드, 응답에는 한글 라벨을 쓴다.
+**[변경]** DB 에는 대문자 영문 코드, **API 요청·응답에는 소문자 코드**를 쓴다. 한글 라벨은 응답에 넣지 않고 `/api/meta` 에서만 준다 (API8, SDD-004 D6). 코드가 URL 쿼리에 그대로 들어가 요청 값과 응답 값이 같아야 하기 때문이다. 배치 실행 API(2차)는 DB 코드 그대로 쓴다 (API16).
 
 ```java
 @Getter
 @AllArgsConstructor
-public enum RentType {
-    JEONSE("전세"),
-    WOLSE("월세");
+public enum HouseType {
+    APT("apt", "아파트"),
+    VILLA("villa", "빌라"),
+    OFFICETEL("officetel", "오피스텔");
 
     @JsonValue
-    private final String label;
+    private final String code;     // API 코드 (URL 쿼리·응답)
+    private final String label;    // 한글 라벨 (/api/meta 로만 노출)
+
+    public static HouseType fromCode(String code) {
+        return Arrays.stream(values())
+                .filter(type -> type.code.equals(code))
+                .findFirst()
+                .orElseThrow(() -> new GlobalException(ErrorCode.INVALID_PARAMETER));
+    }
 }
 ```
+
+- 코드값 enum 은 `common/code` 에 둔다. 설정으로 바뀌는 구간(크기·보증금)의 라벨·경계는 enum 에 두지 않고 설정값에서 읽는다
 
 - DB 값과 enum 이름이 같으면 `@Enumerated(EnumType.STRING)`
 - 다르면 `common/converter` 에 `AttributeConverter(autoApply = true)` 를 만들고, 알 수 없는 값은 `GlobalException` 으로 던진다
@@ -180,13 +194,13 @@ public interface TradeMapper {
 ```java
 @Component
 @RequiredArgsConstructor
-public class ComplexValidate {
+public class BuildingValidate {
 
-    private final AptComplexRepository aptComplexRepository;
+    private final BuildingRepository buildingRepository;
 
-    public AptComplex validateComplexById(Long complexId) {
-        return aptComplexRepository.findById(complexId)
-                .orElseThrow(() -> new GlobalException(ErrorCode.COMPLEX_NOT_FOUND_BY_ID));
+    public Building validateBuildingById(Long buildingId) {
+        return buildingRepository.findById(buildingId)
+                .orElseThrow(() -> new GlobalException(ErrorCode.BUILDING_NOT_FOUND_BY_ID));
     }
 }
 ```
@@ -200,7 +214,7 @@ public class ComplexValidate {
 @AllArgsConstructor
 public enum ErrorCode {
 
-    COMPLEX_NOT_FOUND_BY_ID(HttpStatus.NOT_FOUND, "COMPLEX-001", "해당 단지를 찾을 수 없습니다."),
+    BUILDING_NOT_FOUND_BY_ID(HttpStatus.NOT_FOUND, "BUILDING-001", "해당 건물을 찾을 수 없습니다."),
 
     MOLIT_API_BAD_REQUEST(HttpStatus.BAD_REQUEST, "MOLIT-001", "잘못된 실거래가 API 요청입니다."),
     MOLIT_API_SERVER_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "MOLIT-002", "실거래가 API 서버 오류입니다.");
@@ -248,6 +262,7 @@ public class TradeController {
 ### 11.1 api (JPA)
 
 - JPQL·네이티브 SQL 은 텍스트 블록 `"""` 으로 작성
+- **[추가]** 중위값 집계는 네이티브 `@Query` + 인터페이스 프로젝션. 선택 필터에 `(:x IS NULL OR …)` 를 쓰지 않고, 서비스가 기본값을 채운 파라미터를 항상 넘긴다 (SDD-004 D2·§5.3)
 - N+1 은 fetch join, `@EntityGraph`, `@BatchSize` 로 해결. 페이징 + fetch join 에는 `countQuery` 를 함께 작성
 - 벌크 수정·삭제는 `@Modifying` + `WHERE … IN :ids`
 
