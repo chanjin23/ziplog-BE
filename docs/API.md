@@ -885,7 +885,7 @@ PRD §9 의 설정값(크기 구간, 보증금 구간, 전세가율 기준, 기�
 
 | 필드 | 타입 | 설명 |
 |---|---|---|
-| `dataDate` | String | 데이터 기준일 (마지막 수집 성공일) `yyyy-MM-dd` |
+| `dataDate` | String | 데이터 기준일 (core 반영 최신 시각의 KST 날짜, API17) `yyyy-MM-dd`. 반영 이력이 없으면 `null` |
 | `periodEndYm` | String | 집계 마지막 달 `yyyy-MM` |
 | `trendMonths` | Integer | 추이 개월 수 (24) |
 | `houseTypes[]` | Object[] | `{code, label}` 주거 유형 |

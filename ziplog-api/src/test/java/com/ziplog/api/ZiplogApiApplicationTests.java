@@ -1,10 +1,9 @@
 package com.ziplog.api;
 
+import com.ziplog.api.support.IntegrationTestSupport;
 import org.junit.jupiter.api.Test;
-import org.springframework.boot.test.context.SpringBootTest;
 
-@SpringBootTest
-class ZiplogApiApplicationTests {
+class ZiplogApiApplicationTests extends IntegrationTestSupport {
 
 	@Test
 	void contextLoads() {

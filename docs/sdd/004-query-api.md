@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **설계 확정** (2026-12-14). 구현 예정 (§9 PR ①~④) |
+| 상태 | **설계 확정** (2026-12-14). 구현 중: PR ① 완료, PR ②~④ 예정 (§9) |
 | 작성일 | 2026-12-14 |
 | 범위 | `docs/API.md` §4 화면 API 12개(4.1~4.12)와 §5.1 `/api/meta`. 패키지, 집계 SQL 방식, 기준일·기간, 필터 해석, 코드값, 테스트, 구현 순서 |
 | 스택 | Spring Boot 4.2 Web MVC, Spring Data JPA (Hibernate, 네이티브 `@Query`), MapStruct, PostgreSQL 17 (`ziplog-api`) |
@@ -67,18 +67,18 @@ com.ziplog.api
 ├── budget          # 4.12  /api/budget-recommendations
 │   ├── controller · dto · repository · service
 ├── meta            # 5.1  /api/meta
-│   ├── controller · dto · repository(기준일) · service
+│   ├── controller · dto · service     (기준일은 stat 의 PeriodService)
 ├── stat            # 공용 집계: 필터 해석, 기간, Stat·DealCards·JeonseRatio·월 부담액
-│   ├── dto          StatFilter(정규화된 필터), Period, Stat, TrendPoint, DealCards, JeonseRatio,
+│   ├── dto          StatFilter(정규화된 필터), DataBaseline(기준일·끝 달), Period, Stat, TrendPoint, DealCards, JeonseRatio,
 │   │                MonthlyCostResponseDto(4.7·4.10 공용)
 │   ├── entity       Trade, Rent
-│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계)
+│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계), DataDateRepository (기준일)
 │   └── service      FilterResolver, PeriodService, DealCardsService, JeonseRatioService, MonthlyCostService
 └── common
     ├── aop          로깅 AOP (controller·service, 컨벤션 §13)
-    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel (§5.6)
-    ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings")
-    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), PageRequestDto
+    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType (§5.6)
+    ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings"), SettingConfig (KST Clock)
+    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), CodeLabelDto, PageRequestDto(4.8 에서 추가)
     └── exception    GlobalException, ErrorCode, ErrorResponse, GlobalExceptionHandler
 ```
 
@@ -136,13 +136,13 @@ SELECT max(core_applied_at) FROM raw.collect_job
 | 요청 | 정규화 값 | 잘못된 값 |
 |---|---|---|
 | `house` | `houseTypes` (DB 코드 목록). 없거나 모르는 값만 있으면 3종 전부. 모르는 값은 무시 | — |
-| `size` | `minArea`(초과) / `maxArea`(이하). `all` 이면 `0` / `99999` | `400 COMMON-001` |
+| `size` | `minArea`(초과) / `maxArea`(이하). `all` 이면 `-1` / `99999` | `400 COMMON-001` |
 | `period` | `6` / `12` → `from`, `to` (§5.1) | `400 COMMON-001` |
 | `renew` | `contractTypes`: 없으면 `[NEW]`, `1` 이면 `[NEW, RENEWAL]` (D7) | `1` 외 값은 미포함으로 본다 |
 | `deal` | `sale` / `jeonse` / `wolse`. 기본 `jeonse` | `400 COMMON-001` |
 | `dep` | `minDeposit`(초과) / `maxDeposit`(이하). 없으면 **서울 최다 구간** (§5.4) | `400 COMMON-001` |
 
-- 경계값은 설정(`SettingProperties`)에서 읽는다. 하한 `null` 은 `-1`, 상한 `null` 은 `Long.MAX_VALUE`·`99999` 로 바꿔 넘긴다. SQL 은 늘 `exclu_use_ar > :minArea AND exclu_use_ar <= :maxArea` 꼴이다
+- 경계값은 설정(`SettingProperties`)에서 읽는다. 하한 `null` 은 `-1`, 상한 `null` 은 면적 `99999`·보증금 `Long.MAX_VALUE` 로 바꿔 넘긴다. SQL 은 늘 `exclu_use_ar > :minArea AND exclu_use_ar <= :maxArea` 꼴이다
 
 ### 5.3 집계 SQL 형태 (D2)
 
@@ -255,7 +255,7 @@ ziplog:
 | 컨트롤러 | `@WebMvcTest` + MockMvc. 파라미터 검증, 오류 코드·응답 형식, 소문자 코드 직렬화 |
 | `FilterResolver`·`PeriodService` | 단위 테스트 (Mockito) |
 
-- api 테스트 설정(`src/test/resources/application.yaml`)의 DB URL 을 `ziplog_api_test` 로 바꾼다. batch 테스트 DB(`ziplog_batch_test`)와도 분리한다
+- api 테스트는 `test` 프로필(`src/test/resources/application-test.yaml`)로 DB URL 을 `ziplog_api_test` 로 바꾸고 migrate 를 켠다. batch 테스트 DB(`ziplog_batch_test`)와도 분리한다. 픽스처는 `src/test/resources/sql/`, 정리는 `cleanup.sql`
 - 픽스처의 `raw.collect_job.core_applied_at` 으로 기준일을 고정해 기간 계산을 결정적으로 만든다
 
 ---
