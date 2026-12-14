@@ -14,3 +14,22 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+
+# 화면 설정값 (SDD-004 §6, API.md §5). MVP 는 파일에 두고 바꾸면 재배포한다. 값은 백필 후 분포를 보고 정한다 (PRD P-O3·P-O4·P-O7)
+# 구간은 하한 초과·상한 이하, null 은 제한 없음. 코드·순서는 SizeBand·DepositBand enum 과 같아야 한다 (기동 시 검증)
+ziplog:
+  settings:
+    size-bands:
+      - { code: r1,  label: 원룸,        min-area: null, max-area: 26 }
+      - { code: r15, label: 1.5룸,       min-area: 26,   max-area: 36 }
+      - { code: r2,  label: 투룸,        min-area: 36,   max-area: 50 }
+      - { code: r3,  label: 쓰리룸 이상, min-area: 50,   max-area: null }
+    deposit-bands:
+      - { code: d1, label: 1천만 이하, min: null, max: 1000 }
+      - { code: d2, label: 1천~5천만,  min: 1000, max: 5000 }
+      - { code: d3, label: 5천만 초과, min: 5000, max: null }
+    jeonse-ratio: { caution: 0.7, high: 0.8 }
+    default-rate: 4.0
+    min-sample: 5
+    min-sample-building: 3
+    budget-defaults: { max-price: 60000, jeonse-max-deposit: 25000, wolse-max-deposit: 3000, max-rent: 60 }

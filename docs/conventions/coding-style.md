@@ -365,7 +365,7 @@ class TradeServiceTest {
 - 테스트 클래스: `{대상}Test`, 메서드: `{메서드}_{success|fail}_{조건}`
 - `@DisplayName("{기능} : 성공|실패")` 한글로
 - `// given // when // then` 구역을 나눈다
-- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 는 쓰지 않는다: batch 테스트는 `IntegrationTestSupport` 를 상속하고, 로컬 적재 데이터와 섞이지 않게 테스트 전용 DB `ziplog_batch_test` 를 자동으로 만들어 쓴다 (`TEST_DB_URL` 로 바꿀 수 있음)
+- **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 는 쓰지 않는다: batch 테스트는 `IntegrationTestSupport` 를 상속하고, 로컬 적재 데이터와 섞이지 않게 테스트 전용 DB `ziplog_batch_test` 를 자동으로 만들어 쓴다 (`TEST_DB_URL` 로 바꿀 수 있음). api 통합 테스트도 같은 방식으로 `ziplog_api_test` 를 쓰고, 데이터는 `@Sql` 픽스처로 넣고 지운다
 - MyBatis 매퍼는 따로 mock 하지 않고 통합 테스트로 SQL 까지 검증한다. 테스트의 검증용 조회는 `JdbcTemplate` 을 써도 된다
 - 외부 API 는 실제로 부르지 않는다: 클라이언트는 `MockRestServiceServer`, Job 은 `@MockitoBean` 클라이언트 + `src/test/resources/molit` 응답 픽스처
 

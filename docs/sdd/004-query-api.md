@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **설계 확정** (2026-12-14). 구현 예정 (§9 PR ①~④) |
+| 상태 | **설계 확정** (2026-12-14). 구현 중: PR ①·② 완료, PR ③·④ 예정 (§9) |
 | 작성일 | 2026-12-14 |
 | 범위 | `docs/API.md` §4 화면 API 12개(4.1~4.12)와 §5.1 `/api/meta`. 패키지, 집계 SQL 방식, 기준일·기간, 필터 해석, 코드값, 테스트, 구현 순서 |
 | 스택 | Spring Boot 4.2 Web MVC, Spring Data JPA (Hibernate, 네이티브 `@Query`), MapStruct, PostgreSQL 17 (`ziplog-api`) |
@@ -67,18 +67,19 @@ com.ziplog.api
 ├── budget          # 4.12  /api/budget-recommendations
 │   ├── controller · dto · repository · service
 ├── meta            # 5.1  /api/meta
-│   ├── controller · dto · repository(기준일) · service
+│   ├── controller · dto · service     (기준일은 stat 의 PeriodService)
 ├── stat            # 공용 집계: 필터 해석, 기간, Stat·DealCards·JeonseRatio·월 부담액
-│   ├── dto          StatFilter(정규화된 필터), Period, Stat, TrendPoint, DealCards, JeonseRatio,
+│   ├── dto          StatFilter(정규화된 필터), StatQuery(SQL 파라미터 묶음), DataBaseline(기준일·끝 달), Period, Stat, TrendPoint, DealCards, JeonseRatio,
 │   │                MonthlyCostResponseDto(4.7·4.10 공용)
 │   ├── entity       Trade, Rent
-│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계)
+│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계), ActivityRepository (머리글 건수),
+│   │                DataDateRepository (기준일)
 │   └── service      FilterResolver, PeriodService, DealCardsService, JeonseRatioService, MonthlyCostService
 └── common
     ├── aop          로깅 AOP (controller·service, 컨벤션 §13)
-    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel (§5.6)
-    ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings")
-    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), PageRequestDto
+    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType, DongSort (§5.6)
+    ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings"), SettingConfig (KST Clock)
+    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), CodeLabelDto, PageRequestDto(4.8 에서 추가)
     └── exception    GlobalException, ErrorCode, ErrorResponse, GlobalExceptionHandler
 ```
 
@@ -95,8 +96,8 @@ com.ziplog.api
 | 4.2 서울 요약 | trade·rent 기간 전체 (`deal_date` 범위, 인덱스 없음 → API-O4) | `Stat` 매매·전세 + 월세 구간 3개, 총 거래 수 |
 | 4.3 구 목록 | `GROUP BY sgg_cd` (`sgg_cd, deal_date`) | `deal` 하나의 `Stat`. 거래 없는 구도 25개 전부 |
 | 4.4 구 상세 | `sgg_cd = ?` | `DealCards` + 머리글 |
-| 4.5 동 목록 | `GROUP BY bjd_cd` (`bjd_cd, deal_date`) | `sggCd` 지정이면 활성 동 전부, 없으면 정렬·`limit` |
-| 4.6 동 상세 | `bjd_cd = ?` | `DealCards` + 유형별 `JeonseRatio`(basis `dong`) |
+| 4.5 동 목록 | `GROUP BY bjd_cd` (`bjd_cd, deal_date`) | `sggCd` 지정이면 활성 동 전부, 없으면 **기간 안 거래가 있는 동**만 정렬·`limit` (high·low 는 중위값, count 는 거래 수, 같으면 `bjdCd` 순) |
+| 4.6 동 상세 | `bjd_cd = ?` | `DealCards` + 유형별 `JeonseRatio`(basis `dong`, PR ③). `buildingCount`·`tradeCount24m` 은 필터 무관 24개월 |
 | 4.7 동 월 부담액 | `bjd_cd = ?` | 거래별 월 부담액의 중위값 (§5.5) |
 | 4.8 건물 목록 | `bjd_cd = ?` → `GROUP BY building_id` | 건물별 `Stat` 3개 + `JeonseRatio`. 기간 안 거래 0건 건물 제외, 페이징 |
 | 4.9 건물 상세 | `building_id = ?` (`building_id, deal_date`) | `DealCards` + `JeonseRatio`(건물 우선, 부족하면 동) |
@@ -136,22 +137,22 @@ SELECT max(core_applied_at) FROM raw.collect_job
 | 요청 | 정규화 값 | 잘못된 값 |
 |---|---|---|
 | `house` | `houseTypes` (DB 코드 목록). 없거나 모르는 값만 있으면 3종 전부. 모르는 값은 무시 | — |
-| `size` | `minArea`(초과) / `maxArea`(이하). `all` 이면 `0` / `99999` | `400 COMMON-001` |
+| `size` | `minArea`(초과) / `maxArea`(이하). `all` 이면 `-1` / `99999` | `400 COMMON-001` |
 | `period` | `6` / `12` → `from`, `to` (§5.1) | `400 COMMON-001` |
 | `renew` | `contractTypes`: 없으면 `[NEW]`, `1` 이면 `[NEW, RENEWAL]` (D7) | `1` 외 값은 미포함으로 본다 |
 | `deal` | `sale` / `jeonse` / `wolse`. 기본 `jeonse` | `400 COMMON-001` |
 | `dep` | `minDeposit`(초과) / `maxDeposit`(이하). 없으면 **서울 최다 구간** (§5.4) | `400 COMMON-001` |
 
-- 경계값은 설정(`SettingProperties`)에서 읽는다. 하한 `null` 은 `-1`, 상한 `null` 은 `Long.MAX_VALUE`·`99999` 로 바꿔 넘긴다. SQL 은 늘 `exclu_use_ar > :minArea AND exclu_use_ar <= :maxArea` 꼴이다
+- 경계값은 설정(`SettingProperties`)에서 읽는다. 하한 `null` 은 `-1`, 상한 `null` 은 면적 `99999`·보증금 `Long.MAX_VALUE` 로 바꿔 넘긴다. SQL 은 늘 `exclu_use_ar > :minArea AND exclu_use_ar <= :maxArea` 꼴이다
 
 ### 5.3 집계 SQL 형태 (D2)
 
-중위값은 `percentile_cont(0.5)` 를 반올림한다 (API.md §2.3).
+중위값은 `percentile_cont(0.5)` 를 **`numeric` 으로 바꾼 뒤** 반올림한다 (API.md §2.3). `double precision` 의 `round` 는 0.5 를 짝수 쪽으로 보내(92.5 → 92) 반올림과 다르다.
 
 ```java
 // 전세 기간 통계 (동)
 @Query(value = """
-        SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY r.deposit))::bigint AS median
+        SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY r.deposit)::numeric)::bigint AS median
              , count(*) AS count
           FROM core.rent r
          WHERE r.bjd_cd = :bjdCd
@@ -167,6 +168,8 @@ StatRow findJeonseStatByDong(...);
 ```
 
 - SQL 은 컨벤션 §15 의 정렬 규칙을 따른다
+- 구현: 필터 파라미터는 `StatQuery` 하나로 묶어 `@Param("q")` 로 넘기고 SQL 에서 `:#{#q.minArea}` 로 읽는다. SELECT·WHERE 조각은 리포지토리의 문자열 상수로 두고 단위별 조건만 이어 붙인다 (`STAT + FILTER + "AND r.bjd_cd = :bjdCd"`)
+- 전월세는 한 쿼리가 `kind`(jeonse / d1 / d2 / d3)로 묶어 전세 보증금과 구간별 월세 중위값을 함께 낸다. 추이도 `(kind, deal_ym)` 로 묶는다
 - 단위(서울·구·동·건물)마다 WHERE 의 지역 조건만 다르다. 같은 모양의 쿼리를 단위별 메서드로 두고, 집계 로직(구간 판정·Stat 조립)은 `stat.service` 한 곳에 둔다
 - 월세 보증금 구간별 집계는 `CASE WHEN deposit <= :dep1Max THEN 'd1' WHEN deposit <= :dep2Max THEN 'd2' ELSE 'd3' END` 로 묶는다. 구간 **코드·개수는 고정**이고 경계만 설정값이다 (API.md 5.2: 코드 변경 불가). 크기 구간도 같은 방식
 - `sampleShortage = count < minSample` 은 서비스가 판정한다
@@ -255,7 +258,7 @@ ziplog:
 | 컨트롤러 | `@WebMvcTest` + MockMvc. 파라미터 검증, 오류 코드·응답 형식, 소문자 코드 직렬화 |
 | `FilterResolver`·`PeriodService` | 단위 테스트 (Mockito) |
 
-- api 테스트 설정(`src/test/resources/application.yaml`)의 DB URL 을 `ziplog_api_test` 로 바꾼다. batch 테스트 DB(`ziplog_batch_test`)와도 분리한다
+- api 테스트는 `test` 프로필(`src/test/resources/application-test.yaml`)로 DB URL 을 `ziplog_api_test` 로 바꾸고 migrate 를 켠다. batch 테스트 DB(`ziplog_batch_test`)와도 분리한다. 픽스처는 `src/test/resources/sql/`, 정리는 `cleanup.sql`
 - 픽스처의 `raw.collect_job.core_applied_at` 으로 기준일을 고정해 기간 계산을 결정적으로 만든다
 
 ---
