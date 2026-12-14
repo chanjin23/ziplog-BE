@@ -2,9 +2,9 @@
 
 서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 **원천(raw) → 정제(core)** 로 적재한다. 집계(`mart`) 스키마는 있지만 MVP 에는 테이블이 없다 (화면 API 가 core 를 직접 집계)
 
-- 현재 단계: **DB 모델링 완료** (Flyway V1~V22, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계, `collectJob` = `collectStep → applyStep`). 조회 API 는 미구현
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V22, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계, `collectJob` = `collectStep → applyStep`). 조회 API 는 **설계 확정**(SDD-004), 구현 전
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), MyBatis (batch), PostgreSQL 17, Flyway
-- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
+- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` / 조회 API `docs/sdd/004-query-api.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
 ## 명령어
 
@@ -56,13 +56,14 @@ python scripts/gen_erd.py                                         # docs/erd 재
 
 상세 규칙과 예시는 [`docs/conventions/coding-style.md`](docs/conventions/coding-style.md). 핵심:
 
-- 패키지는 모듈별 루트 아래 도메인별: api `com.ziplog.api.{region|complex|trade|rent|common}`, batch `com.ziplog.batch.{collect|common}` → 내부 `controller/dto/entity/mapper/repository/service`. `mapper` 는 api 에선 MapStruct, batch 에선 MyBatis
+- 패키지는 모듈별 루트 아래 도메인별: api `com.ziplog.api.{region|building|budget|meta|stat|common}` (화면 리소스별, 공용 집계는 `stat`), batch `com.ziplog.batch.{collect|common}` → 내부 `controller/dto/entity/mapper/repository/service`. `mapper` 는 api 에선 MapStruct, batch 에선 MyBatis
 - 생성자 주입(`@RequiredArgsConstructor` + `private final`), `@Setter` 금지. 서비스는 인터페이스 없이 클래스 하나
 - 엔티티: `@Getter @Builder @NoArgsConstructor(access = PROTECTED)`, `@Table(schema = …)` 명시, `columnDefinition` 등 DDL 속성 금지, 연관관계 `LAZY`
 - DTO 는 Lombok 클래스 (`{Domain}{Action}RequestDto`, `{Domain}ResponseDto`). 엔티티 → DTO 는 MapStruct `toResponse`
 - 예외는 `GlobalException(ErrorCode)` 하나. 코드 형식 `{DOMAIN}-{3자리}`, 메시지는 한글
 - 컨트롤러는 `/api/{복수형}`, `ResponseEntity<T>` 반환, 엔드포인트마다 한글 주석 한 줄
-- 조회 `@Transactional(readOnly = true)`, 쓰기 `@Transactional`. api 의 JPQL·네이티브 SQL 은 텍스트 블록
+- 조회 `@Transactional(readOnly = true)`, 쓰기 `@Transactional`. api 의 JPQL·네이티브 SQL 은 텍스트 블록. 중위값 집계는 네이티브 `@Query` + 프로젝션, 필터는 항상 값이 채워진 파라미터로 (SDD-004 D2)
+- 화면·설정 API 의 코드값은 소문자 코드(`villa`), 한글 라벨은 `/api/meta` 에서만 (API8). enum 은 `common/code`
 - batch SQL 은 MyBatis: `@Mapper` 인터페이스(`collect.mapper`) + XML(`resources/mapper/{도메인}/{Domain}Mapper.xml`). 서비스가 매퍼를 직접 호출, 값은 `#{}`, `${}` 는 enum 이 정한 테이블·컬럼명만, PG 배열·`YearMonth` 는 typeHandler 명시
 - 수집은 Spring Batch + `RestClient` + MyBatis (raw 적재는 `<foreach>` 다중 VALUES 한 문장). 로깅 AOP 는 api 모듈의 controller·service 만 (batch 제외), 로그는 `{}` 플레이스홀더
 - 테스트: JUnit5 + Mockito + AssertJ, `@DisplayName("기능 : 성공")`, `// given // when // then`. SQL·배치는 실제 PostgreSQL 통합 테스트

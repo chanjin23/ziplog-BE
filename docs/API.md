@@ -8,7 +8,7 @@
 | 기준 | 화면 API 는 FE 데모(`ziplog-FE/demo/index.html`) 화면 기준 |
 | Base URL | `/api` (관리자 API 는 `/api/admin`) |
 | 형식 | `application/json; charset=UTF-8` |
-| 관련 문서 | 화면 요구사항 `docs/PRD.md`, 아키텍처 `docs/TRD.md`, DB `docs/sdd/001-db-modeling.md`, 코딩 컨벤션 `docs/conventions/coding-style.md` |
+| 관련 문서 | 화면 요구사항 `docs/PRD.md`, 아키텍처 `docs/TRD.md`, DB `docs/sdd/002-housing-type-expansion.md`, 조회 API 구현 설계 `docs/sdd/004-query-api.md`, 코딩 컨벤션 `docs/conventions/coding-style.md` |
 
 ## 목차
 
@@ -100,7 +100,9 @@
 | `deal` | String | `jeonse` | `sale`, `jeonse`, `wolse` | 지도·순위 기준 거래 유형 (4.3, 4.5 만) |
 | `dep` | String | 아래 참고 | `d1`, `d2`, `d3` | 월세 보증금 구간 |
 
-- `dep` 생략 + `deal=wolse` → 서버가 **같은 필터로 서울 전체에서 거래가 가장 많은 구간**을 적용하고, 응답 `dep` 로 돌려준다 (PRD F1-4, API7).
+- 보증금 구간은 **항상 하나가 선택된 상태**다. `dep` 를 생략하면 서버가 **같은 필터(`house, size, period, renew`)로 서울 전체에서 월세 거래가 가장 많은 구간**을 적용하고 응답에 돌려준다 (PRD F1-4, API7, API21). 구·동 목록(`dep`), 상세 카드 추이(`wolse.trendDep`), 건물 목록(`content[].wolse.dep`), 월 부담액(`wolse.dep`)이 모두 이 같은 구간을 쓴다. 동·건물별 최다 구간은 쓰지 않는다.
+- `renew` 미포함이면 **갱신 계약만 뺀다.** 계약구분이 빈 거래는 신규로 본다 (API20).
+- 매매 **해제 거래는 모든 집계와 내역에서 뺀다** (API19).
 - 허용 값 밖(`size=r9`, `period=3`)은 `400 COMMON-001`.
 - `house` 에 모르는 값이 섞이면 무시하고, 남는 값이 없으면 전체로 본다 (데모 `readFilters` 동작).
 
@@ -134,7 +136,9 @@
 
 ### 2.5 캐시 (화면·설정 조회)
 
-데이터는 배치가 끝날 때만 바뀐다. 서버는 **기준일(`dataDate`) + 요청 쿼리**를 키로 응답을 캐시하고 `ETag` 에 기준일을 넣는다. 기준일이 바뀌거나 설정이 바뀌면(5.2) 캐시를 비운다.
+**MVP 는 응답 캐시와 `ETag` 를 두지 않는다** (API18). 백필 후 무거운 호출(4.2, 4.3, 4.12)의 응답 시간을 재서(API-O4) 도입을 정한다.
+
+도입하면: 데이터는 배치가 core 에 반영할 때만 바뀌므로 **기준 시각(`max(core_applied_at)`) + 요청 쿼리**를 키로 응답을 캐시하고 `ETag` 에 기준 시각을 넣는다. 기준 시각이 바뀌거나 설정이 바뀌면(5.2) 캐시를 비운다.
 
 ### 2.6 인증 (관리자 API, 2차)
 
@@ -197,7 +201,7 @@
 | `wolse.bands` | Object[] | 보증금 구간별 월세 중위값. `depositBands` 순서 |
 | `wolse.bands[].dep` | String | 보증금 구간 코드 |
 | `wolse.bands[].median` / `count` / `sampleShortage` | Stat | 월세 중위값 (만원) |
-| `wolse.trendDep` | String | 추이 구간. 요청 `dep`, 없으면 이 지역에서 거래가 가장 많은 구간 |
+| `wolse.trendDep` | String | 추이 구간. 요청 `dep`, 없으면 서울 전체 최다 구간 (§2.1, API21) |
 | `wolse.trend` | TrendPoint[24] | `trendDep` 구간의 월세 추이 |
 
 ```json
@@ -223,7 +227,7 @@
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `houseType` | String | 주거 유형 |
-| `size` | String | 계산한 크기 구간. 요청 `size=all` 이면 그 유형의 전세 거래가 가장 많은 구간 (API-O8) |
+| `size` | String | 계산한 크기 구간. 요청 `size=all` 이면 그 유형·계산 단위에서 전세 거래가 가장 많은 구간 (API22) |
 | `ratio` | Decimal \| null | 전세가율. 매매·전세 중 하나라도 없으면 `null` |
 | `level` | String \| null | `normal`(caution 미만) / `caution` / `high`(high 이상). 기준은 설정 `jeonseRatio` |
 | `basis` | String | `building` / `dong`. 건물 표본이 `minSampleBuilding` 미만이면 동 × 유형 × 크기로 대신 (F4-2) |
@@ -568,7 +572,7 @@
 | `rate` | Decimal | 적용 금리 (%) |
 | `jeonse.median` | Long \| null | 전세 월 부담액 중위값 (만원/월) |
 | `jeonse.count` | Integer | 전세 거래 수 |
-| `wolse.dep` | String | 적용 보증금 구간. 요청 `dep`, 없으면 이 동에서 거래가 가장 많은 구간 |
+| `wolse.dep` | String | 적용 보증금 구간. 요청 `dep`, 없으면 서울 전체 최다 구간 (§2.1, API21) |
 | `wolse.median` | Long \| null | 월세 월 부담액 중위값 (만원/월) |
 | `wolse.count` | Integer | 월세 거래 수 |
 
@@ -600,7 +604,7 @@
 | 파라미터 | 타입 | 필수 | 기본값 | 설명 |
 |---|---|---|---|---|
 | `bjdCd` | String | O | | 법정동코드 |
-| `house`, `size`, `period`, `renew`, `dep` | | | | 공통 필터 (§2.1). `dep` 없으면 이 동의 최다 구간 (API-O2) |
+| `house`, `size`, `period`, `renew`, `dep` | | | | 공통 필터 (§2.1). `dep` 없으면 서울 전체 최다 구간 (API21) |
 | `sort` | String | | `count` | `count`(거래 수 합계 많은 순) / `name` |
 | `page`, `pageSize` | | | `0`, `30` | 페이징 (§2.2) |
 
@@ -723,7 +727,7 @@
 
 **Path Variables** — `buildingId` (Long)
 
-**Query Parameters / Response** — 4.7 과 같다. `wolse.dep` 기본값은 이 건물에서 거래가 가장 많은 구간.
+**Query Parameters / Response** — 4.7 과 같다. `wolse.dep` 기본값도 서울 전체 최다 구간 (API21).
 
 **Error** — `BUILDING-001`, `COMMON-001`
 
@@ -735,7 +739,7 @@
 |---|---|
 | Method | `GET` |
 | URL | `/api/buildings/{buildingId}/trades` |
-| 설명 | 계약일 최신순. 해제 거래 제외. **기간은 항상 최근 24개월** (PRD F2-6) |
+| 설명 | 계약일 최신순. 해제 거래 제외 (API19). **기간은 항상 최근 24개월** (PRD F2-6) |
 | 데모 출처 | `BuildingPage` 거래 표 |
 
 **Path Variables** — `buildingId` (Long)
@@ -1211,7 +1215,7 @@ Content-Type: application/json
 | **6·12개월 중위값** | 월별 중위값 | **월별 중위값을 합쳐 기간 중위값을 낼 수 없다** |
 | 월 부담액 (금리 입력) | 없음 | 거래별 계산이 필요 |
 
-그래서 1차 구현은 **core 를 `percentile_cont` 로 직접 집계하고 기준일 키로 캐시**한다 (API11).
+그래서 1차 구현은 **core 를 `percentile_cont` 로 직접 집계**한다 (API11). 캐시는 측정 후 도입한다 (API18). 구현 설계는 [SDD-004](sdd/004-query-api.md).
 
 - 범위 조건은 `(sgg_cd, deal_date)`, `(bjd_cd, deal_date)`, `(building_id, deal_date)` 인덱스를 탄다 (SDD-002 D8)
 - 크기·보증금 구간은 **조회 시점에 설정값으로 판정**한다. core 에 구간 컬럼을 저장하면 5.2 로 경계를 바꿀 때 재계산이 필요해진다 (API-O12)
@@ -1230,15 +1234,22 @@ Content-Type: application/json
 | API5 | 중위값, 표본 부족, 전세가율 등급·계산 단위는 **서버가 계산**한다. FE 는 표시만 | 기준값이 바뀌어도 화면마다 판정이 갈라지지 않는다 |
 | API6 | 월 부담액은 `rate` 를 받는 **별도 엔드포인트** | 금리 입력이 카드 재조회를 일으키지 않는다. 월세 월 부담액 중위값은 거래별 계산이라 FE 가 만들 수 없다 |
 | API7 | `deal=wolse` 이고 `dep` 가 없으면 서버가 서울 전체 최다 구간을 적용하고 응답에 돌려준다 | FE 가 기본 구간을 알려고 먼저 한 번 더 호출하지 않아도 된다 |
-| API8 | 화면·설정 API 응답 코드값은 **소문자 코드**, 한글 라벨은 `/api/meta` | 코드가 URL 에 들어가 안정된 키가 필요하다. **컨벤션 §5("응답에는 한글 라벨")와 다르다 → 컨벤션 갱신 필요** |
+| API8 | 화면·설정 API 응답 코드값은 **소문자 코드**, 한글 라벨은 `/api/meta` | 코드가 URL 에 들어가 안정된 키가 필요하다. 컨벤션 §5 를 이에 맞춰 갱신했다 (SDD-004 D6) |
 | API9 | 성공 응답은 감싸지 않는다. 오류만 `ErrorResponse` | 컨벤션 §9·§10 |
 | API10 | 건물은 `/api/buildings` + 숫자 `buildingId`. 아파트 단지도 같은 리소스 | 화면은 주거 유형과 무관하게 "건물"로 다룬다. 식별 방식은 API-O1 |
-| API11 | 1차 집계는 **core 직접 집계 + 기준일 키 캐시**. mart 추가는 측정 후 | §8 |
+| API11 | 1차 집계는 **core 직접 집계**. 캐시(API18)·mart 추가는 측정 후 | §8 |
 | API12 | 경계 GeoJSON 은 **FE 정적 파일**, 네이버 검색 링크·구 타일 배치도 FE. API 에 두지 않는다 | 정적이거나 이름으로 만들 수 있다 (PRD P11, §9). GeoJSON 은 `sggCd`/`bjdCd` 속성으로 API 응답과 연결 |
 | API13 | API 를 **화면 / 설정 / 배치 실행** 세 영역으로 나눈다. 관리자용(설정 변경·배치 실행)은 `/api/admin/**` 아래에 둔다 | 사용자와 인증 여부가 영역별로 다르다. 경로 접두어 하나로 인증·프록시 차단 규칙을 걸 수 있다 |
 | API14 | **관리자 페이지(화면)는 만들지 않고** 관리자 기능은 API 로만 제공한다 | 관리자가 1명이다. 화면·로그인 UI 를 만드는 비용에 비해 얻는 게 적다 |
 | API15 | 관리자 API 는 **인증과 함께 2차 개발**. MVP 는 화면 API + 설정 조회만 연다 | 인증 없이 재수집을 열면 누구나 공공데이터 일일 한도를 소진시킬 수 있다. 2차 전까지는 §6.0 방식으로 운영 |
 | API16 | 배치 실행 API 의 코드값은 **DB 코드 그대로** (`APT_TRADE`, `PENDING`) | 관리자 API 는 DB 상태를 그대로 보는 용도라 변환하지 않는다. URL 공유도 없다 |
+| API17 | 데이터 기준일 `dataDate` = `max(raw.collect_job.core_applied_at)` 의 KST 날짜. 집계 마지막 달은 그 전달 | core 가 실제로 바뀐 시점이라 화면 숫자와 기준일이 어긋나지 않는다 (API-O6, SDD-004 D5) |
+| API18 | MVP 는 응답 캐시·`ETag` 를 두지 않는다 | 측정 없이 넣으면 무효화 버그만 는다. 백필 후 API-O4 측정으로 정한다 (SDD-004 D4) |
+| API19 | 매매 해제 거래(`is_canceled`)는 모든 집계·내역에서 뺀다 | 성사되지 않은 가격이다 (SDD-004 D8) |
+| API20 | `renew` 미포함 = 갱신(`RENEWAL`)만 제외. 계약구분이 빈 거래는 신규로 본다 | 모르는 건을 버리지 않고, 계약구분이 없던 옛 기간이 비지 않는다 (API-O3, SDD-004 D7) |
+| API21 | `dep` 기본값은 모든 API 에서 **서울 전체 최다 구간** 하나 (구·동 목록, 상세 추이, 건물 목록, 월 부담액) | 화면 어디서든 처음 선택된 보증금 구간이 같다 (API-O2, SDD-004 D9) |
+| API22 | 전세가율은 `size=all` 이면 그 유형·계산 단위에서 전세 거래가 가장 많은 크기 구간으로 계산한다 | 같은 크기끼리 나눠야 의미가 있다 (API-O8, PRD F4-7, SDD-004 D10) |
+| API23 | 크기·보증금 구간은 조회할 때 설정값 경계로 판정한다. core 에 구간 컬럼을 두지 않는다 | 경계를 바꿔도 재계산이 없다 (API-O12, SDD-002 D7, SDD-004 D11) |
 
 ---
 
@@ -1247,15 +1258,15 @@ Content-Type: application/json
 | ID | 이슈 | 제안 / 확인 방법 |
 |---|---|---|
 | API-O1 | `buildingId` 가 무엇을 가리키나. 아파트는 `core.apt_complex.complex_id`, 빌라·오피스텔은 아직 테이블이 없다. 유형별 테이블이면 id 가 겹친다 | **해소** (SDD-002 D3·D5): 유형 통합 `core.building`, `buildingId = building_id` |
-| API-O2 | 건물 목록 월세 열: 데모는 `dep` 가 없으면 **보증금 구간을 섞어** 중위값을 낸다. PRD P4 와 어긋난다 | 이 동의 최다 구간을 적용하고 `wolse.dep` 로 돌려준다 (4.8 은 이 안으로 썼다) |
-| API-O3 | `contract_type` 이 빈 거래(실측 4.5%)를 `renew` 미포함일 때 넣을지 | PRD P-O2 와 함께 결정. 적재 후 연도별 NULL 비율 확인 |
+| API-O2 | 건물 목록 월세 열: 데모는 `dep` 가 없으면 **보증금 구간을 섞어** 중위값을 낸다. PRD P4 와 어긋난다 | **해소** (API21): 서울 전체 최다 구간을 적용하고 `wolse.dep` 로 돌려준다 |
+| API-O3 | `contract_type` 이 빈 거래(실측 4.5%)를 `renew` 미포함일 때 넣을지 | **해소** (API20): 신규로 보고 넣는다. 백필 후 연도별 NULL 비율로 재확인 (PRD P-O2) |
 | API-O4 | core 직접 집계 성능 (특히 4.2, 4.3, 4.12) | 실데이터 적재 후 p95 측정. 목표 예: 캐시 미스 500ms 이하 |
 | API-O5 | 동 검색을 서버에서 할지, 서울 법정동 전체(약 470개)를 받아 FE 에서 할지 | 서버 검색으로 시작. 거래 수 정렬에 서버 데이터가 필요하다 |
-| API-O6 | 집계 마지막 달을 서버 시계로 정할지 기준일로 정할지 | **기준일 기준** 제안. 수집이 멈춰도 화면 숫자와 기준일 표시가 어긋나지 않는다 |
-| API-O7 | 패키지 배치. 컨벤션 도메인은 `region / complex / trade / rent` 인데 API 는 `regions / buildings / budget-recommendations / meta / admin` | `region`, `building`(`complex` 대체), `budget`, `setting`, `collect`(요청·현황 조회) 제안. 정하면 `CLAUDE.md`·컨벤션 갱신 |
-| API-O8 | `size=all` 일 때 전세가율 크기 구간. 데모는 "그 유형의 전세 거래가 가장 많은 구간" | 데모 규칙 유지 + 응답 `size` 로 표시. PRD 에 규칙 추가 |
+| API-O6 | 집계 마지막 달을 서버 시계로 정할지 기준일로 정할지 | **해소** (API17): 기준일 기준. 기준일 = `max(core_applied_at)` |
+| API-O7 | 패키지 배치. 컨벤션 도메인은 `region / complex / trade / rent` 인데 API 는 `regions / buildings / budget-recommendations / meta / admin` | **해소** (SDD-004 D1): `region, building, budget, meta, stat(공용 집계), common`. 2차에 `setting`, `collect`. `CLAUDE.md`·컨벤션·TRD A12 갱신 |
+| API-O8 | `size=all` 일 때 전세가율 크기 구간. 데모는 "그 유형의 전세 거래가 가장 많은 구간" | **해소** (API22): 데모 규칙 유지 + 응답 `size` 로 표시. PRD F4-7 추가 |
 | API-O9 | 빌라가 많은 동은 건물이 수백 개다 | 4.8 페이징(기본 30) + 거래 수 순 |
 | API-O10 | 관리자 인증 방식 (2차) | 제안: `X-Admin-Key` 헤더 + `.env` 관리자 키, 외부 프록시에서 `/api/admin/**` 차단. Spring Security 도입 범위는 2차에서 결정 |
 | API-O11 | 설정을 DB 에 두면 API 가 쓰는 테이블이 **재수집 요청 테이블 외에 하나 더** 생긴다. TRD A4("API 는 요청 테이블에만 쓴다")와 어긋난다 | 2차에서 설정 테이블 추가 시 TRD A4 를 "요청·설정 테이블" 로 갱신. 스키마는 SDD 에 추가 |
-| API-O12 | 크기·보증금 구간을 조회 시점에 판정하면 인덱스를 못 탈 수 있다. core 에 구간 컬럼을 두면 경계 변경 시 재계산이 필요하다 | API-O4 측정과 함께 결정. 구간 컬럼을 두면 5.2 의 구간 경계 변경은 재계산 배치와 묶는다 |
+| API-O12 | 크기·보증금 구간을 조회 시점에 판정하면 인덱스를 못 탈 수 있다. core 에 구간 컬럼을 두면 경계 변경 시 재계산이 필요하다 | **해소** (API23): 조회 시점 판정. 느리면 API-O4 측정 결과로 다시 본다 |
 | API-O13 | 재수집 요청 테이블 스키마와 `raw.collect_job` 연결 방법 (6.2·6.3 의 `source`, 단위 수 집계 근거) | **해소** (SDD-003 §4): `raw.collect_request` (`requestId = collect_request_id`), `raw.collect_job.collect_request_id` 로 단위 결과 연결 |
