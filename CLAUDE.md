@@ -2,7 +2,7 @@
 
 서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드. 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 **원천(raw) → 정제(core)** 로 적재한다. 집계(`mart`) 스키마는 있지만 MVP 에는 테이블이 없다 (화면 API 가 core 를 직접 집계)
 
-- 현재 단계: **DB 모델링 완료** (Flyway V1~V22, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계, `collectJob` = `collectStep → applyStep`). 조회 API 는 **설계 확정**(SDD-004), 구현 중 (PR ① 기반·`/api/meta`·동 검색, PR ② 구·동 집계 4.2~4.6, PR ③ 건물 4.8·4.9·4.11·전세가율 완료)
+- 현재 단계: **DB 모델링 완료** (Flyway V1~V22, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계, `collectJob` = `collectStep → applyStep`). 조회 API(SDD-004) **MVP 화면 API 4.1~4.12 + `/api/meta` 구현 완료** (PR ①~④). 남은 것: 36개월 백필, 응답 시간 측정·캐시 결정, 구간 값 확정, 배포(SDD-005)
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), MyBatis (batch), PostgreSQL 17, Flyway
 - 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` / 조회 API `docs/sdd/004-query-api.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 

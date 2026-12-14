@@ -21,6 +21,7 @@ import com.ziplog.api.region.repository.RegionRepository;
 import com.ziplog.api.region.service.RegionValidate;
 import com.ziplog.api.stat.dto.DealStats;
 import com.ziplog.api.stat.dto.JeonseRatio;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
 import com.ziplog.api.stat.dto.Period;
 import com.ziplog.api.stat.dto.RatioTarget;
 import com.ziplog.api.stat.dto.StatFilter;
@@ -29,7 +30,9 @@ import com.ziplog.api.stat.repository.ActivityRepository;
 import com.ziplog.api.stat.service.DealCardsService;
 import com.ziplog.api.stat.service.FilterResolver;
 import com.ziplog.api.stat.service.JeonseRatioService;
+import com.ziplog.api.stat.service.MonthlyCostService;
 import com.ziplog.api.stat.service.PeriodService;
+import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.Comparator;
 import java.util.List;
@@ -55,6 +58,7 @@ public class BuildingService {
     private final PeriodService periodService;
     private final DealCardsService dealCardsService;
     private final JeonseRatioService jeonseRatioService;
+    private final MonthlyCostService monthlyCostService;
     private final SettingProperties settingProperties;
 
     // 동의 건물 목록 (4.8). 기간 안 거래(매매 + 전세 + dep 구간 월세)가 0건인 건물은 뺀다
@@ -119,6 +123,14 @@ public class BuildingService {
                 .jeonseRatio(jeonseRatioService.getBuildingRatios(
                         List.of(new RatioTarget(buildingId, building.getHouseType(), bjdCd)), filter).get(buildingId))
                 .build();
+    }
+
+    // 건물 월 부담액 추정 (4.10)
+    @Transactional(readOnly = true)
+    public MonthlyCostResponseDto getMonthlyCosts(Long buildingId, BigDecimal rate, FilterRequestDto request) {
+        buildingValidate.validateBuilding(buildingId);
+        StatFilter filter = filterResolver.resolve(request, periodService.getBaseline());
+        return monthlyCostService.getBuildingCosts(buildingId, filter, rate);
     }
 
     // 건물 개별 실거래 내역 (4.11). 기간은 항상 최근 24개월, period 필터는 쓰지 않는다

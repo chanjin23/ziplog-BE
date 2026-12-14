@@ -7,6 +7,8 @@ import com.ziplog.api.building.service.BuildingService;
 import com.ziplog.api.common.dto.FilterRequestDto;
 import com.ziplog.api.common.dto.PageRequestDto;
 import com.ziplog.api.common.dto.PageResponse;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
+import java.math.BigDecimal;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -41,6 +43,16 @@ public class BuildingController {
             @ModelAttribute FilterRequestDto filter) {
 
         return ResponseEntity.ok(buildingService.getBuilding(buildingId, filter));
+    }
+
+    // 건물 월 부담액 추정 조회 (4.10)
+    @GetMapping("/{buildingId}/monthly-costs")
+    public ResponseEntity<MonthlyCostResponseDto> getMonthlyCosts(
+            @PathVariable("buildingId") Long buildingId,
+            @RequestParam(value = "rate", required = false) BigDecimal rate,
+            @ModelAttribute FilterRequestDto filter) {
+
+        return ResponseEntity.ok(buildingService.getMonthlyCosts(buildingId, rate, filter));
     }
 
     // 건물 개별 실거래 내역 조회 (4.11)

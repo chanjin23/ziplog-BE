@@ -44,11 +44,20 @@ public class JeonseRatioService {
     public List<JeonseRatio> getDongRatios(String bjdCd, StatFilter filter) {
         Cells cells = Cells.of(jeonseRatioRepository.findDongCells(bjdCd, toQuery(filter)));
         return filter.getHouseTypes().stream()
-                .map(type -> {
-                    SizeBand band = pickBand(filter.getSizeBand(), cells, null, type);
-                    return toRatio(type, band, RatioBasis.DONG, cells.get(type, band, SALE), cells.get(type, band, JEONSE));
-                })
+                .map(type -> dongRatio(cells, type, filter))
                 .toList();
+    }
+
+    // 여러 동의 지정 유형 하나씩 (4.12 결과 동의 mainHouseType). 키는 bjdCd
+    @Transactional(readOnly = true)
+    public Map<String, JeonseRatio> getDongRatios(Map<String, HouseType> targets, StatFilter filter) {
+        if (targets.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Cells> cells = Cells.groupBy(jeonseRatioRepository.findDongCellsIn(targets.keySet(), toQuery(filter)));
+        Map<String, JeonseRatio> ratios = new HashMap<>();
+        targets.forEach((bjdCd, type) -> ratios.put(bjdCd, dongRatio(cells.getOrDefault(bjdCd, Cells.EMPTY), type, filter)));
+        return ratios;
     }
 
     // 건물 (4.8·4.9): 건물 우선, 표본이 모자라면 같은 크기 구간의 동 × 유형으로 대신 (F4-2)
@@ -84,6 +93,11 @@ public class JeonseRatioService {
                     : toRatio(type, band, RatioBasis.DONG, dong.get(type, band, SALE), dong.get(type, band, JEONSE)));
         }
         return ratios;
+    }
+
+    private JeonseRatio dongRatio(Cells cells, HouseType type, StatFilter filter) {
+        SizeBand band = pickBand(filter.getSizeBand(), cells, null, type);
+        return toRatio(type, band, RatioBasis.DONG, cells.get(type, band, SALE), cells.get(type, band, JEONSE));
     }
 
     private StatQuery toQuery(StatFilter filter) {
