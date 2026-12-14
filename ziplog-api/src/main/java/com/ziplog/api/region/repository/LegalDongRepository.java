@@ -39,4 +39,20 @@ public interface LegalDongRepository extends JpaRepository<LegalDong, String> {
                                   , @Param("fromDate") LocalDate fromDate
                                   , @Param("toDateExclusive") LocalDate toDateExclusive
                                   , @Param("limit") int limit);
+
+    // 구의 활성 법정동 (읍면동 단위)
+    List<LegalDong> findBySggCdAndLevelAndIsActiveTrueOrderByBjdCdAsc(String sggCd, String level);
+
+    long countBySggCdAndLevelAndIsActiveTrue(String sggCd, String level);
+
+    // 서울(core.region 에 있는 구) 활성 법정동 전체
+    @Query("""
+            SELECT ld
+              FROM LegalDong ld
+             WHERE ld.level = 'UMD'
+               AND ld.isActive = true
+               AND ld.sggCd IN (SELECT rg.sggCd FROM Region rg)
+             ORDER BY ld.bjdCd
+            """)
+    List<LegalDong> findSeoulActiveDongs();
 }
