@@ -2,6 +2,7 @@ package com.ziplog.api.stat.repository;
 
 import com.ziplog.api.stat.dto.StatQuery;
 import com.ziplog.api.stat.entity.Trade;
+import java.math.BigDecimal;
 import java.util.List;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
@@ -72,6 +73,18 @@ public interface RentStatRepository extends Repository<Trade, Long> {
               FROM core.rent r
             """;
 
+    // 월 부담액 = 월세 + 보증금 × 금리(%) ÷ 100 ÷ 12 를 거래마다 계산한 뒤 중위값 (§5.5). 전세는 월세 0
+    String COST = """
+            SELECT CASE WHEN r.rent_type = 'JEONSE' THEN 'jeonse'
+                        WHEN r.deposit <= :#{#q.dep1Max} THEN 'd1'
+                        WHEN r.deposit <= :#{#q.dep2Max} THEN 'd2'
+                        ELSE 'd3' END AS kind
+                 , round(percentile_cont(0.5) WITHIN GROUP (
+                        ORDER BY r.monthly_rent + r.deposit * CAST(:rate AS numeric) / 1200)::numeric)::bigint AS median
+                 , count(*) AS count
+              FROM core.rent r
+            """;
+
     // 월세 기본 구간 판정용: 중위값 없이 구간별 건수만 (§5.4)
     String WOLSE_COUNT = """
             SELECT CASE WHEN r.deposit <= :#{#q.dep1Max} THEN 'd1'
@@ -127,4 +140,11 @@ public interface RentStatRepository extends Repository<Trade, Long> {
 
     @Query(value = BY_BUILDING + FILTER + "   AND r.bjd_cd = :bjdCd\n GROUP BY 1, 2", nativeQuery = true)
     List<GroupStatRow> findStatsGroupByBuildingInDong(@Param("bjdCd") String bjdCd, @Param("q") StatQuery q);
+
+    @Query(value = COST + FILTER + "   AND r.bjd_cd = :bjdCd\n GROUP BY 1", nativeQuery = true)
+    List<StatRow> findDongCosts(@Param("bjdCd") String bjdCd, @Param("rate") BigDecimal rate, @Param("q") StatQuery q);
+
+    @Query(value = COST + FILTER + "   AND r.building_id = :buildingId\n GROUP BY 1", nativeQuery = true)
+    List<StatRow> findBuildingCosts(@Param("buildingId") Long buildingId, @Param("rate") BigDecimal rate,
+            @Param("q") StatQuery q);
 }

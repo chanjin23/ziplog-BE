@@ -17,6 +17,7 @@ import com.ziplog.api.region.entity.Region;
 import com.ziplog.api.region.repository.LegalDongRepository;
 import com.ziplog.api.region.repository.RegionRepository;
 import com.ziplog.api.stat.dto.DataBaseline;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
 import com.ziplog.api.stat.dto.Period;
 import com.ziplog.api.stat.dto.SeoulStats;
 import com.ziplog.api.stat.dto.Stat;
@@ -25,7 +26,9 @@ import com.ziplog.api.stat.repository.ActivityRepository;
 import com.ziplog.api.stat.service.DealCardsService;
 import com.ziplog.api.stat.service.FilterResolver;
 import com.ziplog.api.stat.service.JeonseRatioService;
+import com.ziplog.api.stat.service.MonthlyCostService;
 import com.ziplog.api.stat.service.PeriodService;
+import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +54,7 @@ public class RegionService {
     private final FilterResolver filterResolver;
     private final DealCardsService dealCardsService;
     private final JeonseRatioService jeonseRatioService;
+    private final MonthlyCostService monthlyCostService;
 
     // 동 이름 검색 (4.1). 필터와 무관하고, 거래 수는 추이와 같은 24개월
     @Transactional(readOnly = true)
@@ -165,6 +169,14 @@ public class RegionService {
                 .cards(dealCardsService.getDongCards(bjdCd, filter, dealCardsService.resolveDepositBand(filter)))
                 .jeonseRatios(jeonseRatioService.getDongRatios(bjdCd, filter))
                 .build();
+    }
+
+    // 동 월 부담액 추정 (4.7)
+    @Transactional(readOnly = true)
+    public MonthlyCostResponseDto getDongMonthlyCosts(String bjdCd, BigDecimal rate, FilterRequestDto request) {
+        regionValidate.validateDong(bjdCd);
+        StatFilter filter = filterResolver.resolve(request, periodService.getBaseline());
+        return monthlyCostService.getDongCosts(bjdCd, filter, rate);
     }
 
     // 목록의 월세 구간: deal=wolse 일 때만 정한다

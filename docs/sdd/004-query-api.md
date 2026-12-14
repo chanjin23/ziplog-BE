@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **설계 확정** (2026-12-14). 구현 중: PR ①·②·③ 완료, PR ④ 예정 (§9) |
+| 상태 | **설계 확정** (2026-12-14). 구현 완료: PR ①~④ (§9). 남은 것은 백필 후 측정 (§11) |
 | 작성일 | 2026-12-14 |
 | 범위 | `docs/API.md` §4 화면 API 12개(4.1~4.12)와 §5.1 `/api/meta`. 패키지, 집계 SQL 방식, 기준일·기간, 필터 해석, 코드값, 테스트, 구현 순서 |
 | 스택 | Spring Boot 4.2 Web MVC, Spring Data JPA (Hibernate, 네이티브 `@Query`), MapStruct, PostgreSQL 17 (`ziplog-api`) |
@@ -64,7 +64,10 @@ com.ziplog.api
 │   ├── repository   BuildingRepository (+ 거래 면적 네이티브 쿼리), BuildingTradeRepository (4.11 매매 ∪ 전월세)
 │   └── service      BuildingService, BuildingValidate
 ├── budget          # 4.12  /api/budget-recommendations
-│   ├── controller · dto · repository · service
+│   ├── controller   BudgetController
+│   ├── dto          BudgetSearchRequestDto(예산·정렬·limit), BudgetRecommendationResponseDto
+│   ├── repository   BudgetRepository (GROUPING SETS 로 구·동·동×유형 한 번에)
+│   └── service      BudgetService
 ├── meta            # 5.1  /api/meta
 │   ├── controller · dto · service     (기준일은 stat 의 PeriodService)
 ├── stat            # 공용 집계: 필터 해석, 기간, Stat·DealCards·JeonseRatio·월 부담액
@@ -78,7 +81,7 @@ com.ziplog.api
 │   └── service      FilterResolver, PeriodService, DealCardsService, JeonseRatioService, MonthlyCostService
 └── common
     ├── aop          로깅 AOP (controller·service, 컨벤션 §13)
-    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType, DongSort, BuildingSort, TradeTab, RatioBasis (§5.6)
+    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType, DongSort, BuildingSort, BudgetSort, TradeTab, RatioBasis (§5.6)
     ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings"), SettingConfig (KST Clock)
     ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), CodeLabelDto, PageRequestDto(페이징 쿼리)
     └── exception    GlobalException, ErrorCode, ErrorResponse, GlobalExceptionHandler
@@ -199,6 +202,11 @@ dep 요청 없음 → 같은 필터(house, size, period, renew)로 서울 전체
 - 등급: `ratio < caution` → `normal`, `< high` → `caution`, 그 이상 `high`
 - 4.8 건물 목록: 동 안 건물별 매매·전세·월세(적용한 `dep` 구간) 중위값을 한 번에 집계하고, 세 칸 거래 수 합이 0 인 건물은 뺀다 (그래서 `dep` 를 바꾸면 월세만 있던 건물이 빠질 수 있다). 정렬·페이징은 서비스가 하고, 전세가율은 그 페이지 건물만 계산한다
 - 4.9 `areas`: 최근 24개월 거래(해제 제외, 필터 무관)의 전용면적 중복 제거
+- 월 부담액 구현: 전월세 집계와 같은 `kind`(jeonse / d1 / d2 / d3) 묶음에서 중위값 대상만 `monthly_rent + deposit × rate / 1200` 으로 바꾼 쿼리 하나. 금리는 `0 ≤ rate ≤ 20`, 밖이면 `400 COMMON-001`. 응답 `rate` 는 적용한 금리
+- 4.12 예산 추천: 매매(`deal_amount ≤ maxPrice`) 또는 전월세(`rent_type`, `deposit ≤ maxDeposit`, `monthly_rent ≤ maxRent`, 전세는 `maxRent` 제한 없음)를 `GROUPING SETS ((sgg_cd), (bjd_cd), (bjd_cd, house_type))` 로 한 번에 집계한다. 공통 필터(유형·크기·기간·갱신)와 해제 제외는 같고 `dep` 는 쓰지 않는다
+  - 동 순위는 법정동 매칭된 거래만, 구 건수(`gus`)는 매칭 실패 거래도 센다 (§4 규칙과 같다)
+  - `mainHouseType`: 예산 안 거래가 가장 많은 유형, 같으면 아파트 → 빌라 → 오피스텔. `jeonseRatio` 는 그 유형의 동 기준 전세가율(결과 동들을 한 쿼리로)
+  - 정렬 `count` 는 건수 많은 순, `low` 는 중위값 낮은 순(같으면 건수 많은 순), 마지막은 `bjdCd` 순. `deal` 누락은 `400 COMMON-001`, 필수 상한 누락은 `400 BUDGET-001`, 음수 상한·`limit` 1~100 밖은 `400 COMMON-001`
 - 4.11 거래 내역: 같은 계약일은 적재 id 큰 순. 탭(`type`)은 거래 유형 목록 파라미터로 바꿔 SQL 모양을 고정한다. `period` 는 무시하고 `house, size, renew` 만 적용
 - 월 부담액(4.7·4.10) = `monthly_rent + deposit × rate ÷ 100 ÷ 12` 를 **거래마다** 계산한 뒤 중위값 (전세는 `monthly_rent = 0`). 월세는 §5.4 구간 안의 거래만
 

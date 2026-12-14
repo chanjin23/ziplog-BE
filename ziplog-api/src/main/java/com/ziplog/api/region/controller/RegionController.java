@@ -8,6 +8,8 @@ import com.ziplog.api.region.dto.GuDetailResponseDto;
 import com.ziplog.api.region.dto.GuListResponseDto;
 import com.ziplog.api.region.dto.SeoulSummaryResponseDto;
 import com.ziplog.api.region.service.RegionService;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
+import java.math.BigDecimal;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -74,5 +76,15 @@ public class RegionController {
             @ModelAttribute FilterRequestDto filter) {
 
         return ResponseEntity.ok(regionService.getDong(bjdCd, filter));
+    }
+
+    // 동 월 부담액 추정 조회 (4.7)
+    @GetMapping("/dongs/{bjdCd}/monthly-costs")
+    public ResponseEntity<MonthlyCostResponseDto> getDongMonthlyCosts(
+            @PathVariable("bjdCd") String bjdCd,
+            @RequestParam(value = "rate", required = false) BigDecimal rate,
+            @ModelAttribute FilterRequestDto filter) {
+
+        return ResponseEntity.ok(regionService.getDongMonthlyCosts(bjdCd, rate, filter));
     }
 }

@@ -27,6 +27,9 @@ import com.ziplog.api.common.exception.ErrorCode;
 import com.ziplog.api.common.exception.GlobalException;
 import com.ziplog.api.stat.dto.DealCards;
 import com.ziplog.api.stat.dto.JeonseRatio;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto.JeonseCost;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto.WolseCost;
 import com.ziplog.api.stat.dto.Period;
 import com.ziplog.api.stat.dto.Stat;
 import com.ziplog.api.stat.dto.TrendCard;
@@ -177,5 +180,31 @@ class BuildingControllerTest {
                 .andExpect(jsonPath("$.content[0].price").isEmpty())
                 .andExpect(jsonPath("$.content[0].contractType").value("new"))
                 .andExpect(jsonPath("$.content[0].reporting").value(true));
+    }
+
+    @Test
+    @DisplayName("건물 월 부담액 추정 조회 : 성공 - rate 바인딩과 응답 모양")
+    void getMonthlyCosts_success() throws Exception {
+        // given
+        given(buildingService.getMonthlyCosts(eq(10231L), eq(new BigDecimal("3.5")), any()))
+                .willReturn(new MonthlyCostResponseDto(new BigDecimal("3.5"), new JeonseCost(137L, 388),
+                        new WolseCost(DepositBand.D1, 79L, 96)));
+
+        // when, then
+        mockMvc.perform(get("/api/buildings/10231/monthly-costs").param("rate", "3.5"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rate").value(3.5))
+                .andExpect(jsonPath("$.jeonse.median").value(137))
+                .andExpect(jsonPath("$.wolse.dep").value("d1"))
+                .andExpect(jsonPath("$.wolse.count").value(96));
+    }
+
+    @Test
+    @DisplayName("건물 월 부담액 추정 조회 : 실패 - rate 가 숫자가 아님")
+    void getMonthlyCosts_fail_rateNotNumber() throws Exception {
+        // when, then
+        mockMvc.perform(get("/api/buildings/10231/monthly-costs").param("rate", "high"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON-001"));
     }
 }

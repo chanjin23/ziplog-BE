@@ -549,7 +549,7 @@
 |---|---|
 | Method | `GET` |
 | URL | `/api/regions/dongs/{bjdCd}/monthly-costs` |
-| 설명 | 월 부담액 = 월세 + 보증금 × 금리 ÷ 12 (전세는 월세 0). **거래마다 계산한 뒤 중위값** (PRD F4-5, API6) |
+| 설명 | 월 부담액 = 월세 + 보증금 × 금리 ÷ 12 (전세는 월세 0). **거래마다 계산한 뒤 중위값**, 만원 단위로 반올림 (PRD F4-5, API6). 월세는 `dep` 구간 안 거래만 |
 | 데모 출처 | `RefInfo` |
 
 **Path Variables**
@@ -562,7 +562,7 @@
 
 | 파라미터 | 타입 | 필수 | 기본값 | 설명 |
 |---|---|---|---|---|
-| `rate` | Decimal | | 설정 `defaultRate` | 금리(%). 0~20 |
+| `rate` | Decimal | | 설정 `defaultRate` | 금리(%). 0~20, 밖이거나 숫자가 아니면 `400 COMMON-001` |
 | `house`, `size`, `period`, `renew`, `dep` | | | | 공통 필터 (§2.1) |
 
 **Response**
@@ -805,9 +805,9 @@
 | `maxPrice` | Long | `deal=sale` 이면 O | | 매매가 상한 (만원) |
 | `maxDeposit` | Long | 전세·월세면 O | | 보증금 상한 (만원) |
 | `maxRent` | Long | `deal=wolse` 면 O | | 월세 상한 (만원) |
-| `house`, `size`, `period`, `renew` | | | | 공통 필터 (§2.1) |
-| `sort` | String | | `count` | `count`(예산 안 거래 많은 순, P8) / `low`(중위값 낮은 순) |
-| `limit` | Integer | | `50` | 최대 100 |
+| `house`, `size`, `period`, `renew` | | | | 공통 필터 (§2.1). 월세 보증금 구간(`dep`)은 쓰지 않는다 (보증금은 `maxDeposit` 으로 제한) |
+| `sort` | String | | `count` | `count`(예산 안 거래 많은 순, P8) / `low`(중위값 낮은 순, 같으면 거래 많은 순). 마지막은 `bjdCd` 순 |
+| `limit` | Integer | | `50` | 1~100 |
 
 - FE URL 의 화면 전용 키는 이름을 바꿔 호출한다: `bt` → `deal`, `maxDep` → `maxDeposit`, `bsort` → `sort`.
 - 입력 칸의 처음 값은 설정 `budgetDefaults`(5.1)를 쓴다.
@@ -818,14 +818,14 @@
 |---|---|---|
 | `period` | Period | |
 | `deal` | String | 거래 유형 |
-| `totalCount` | Integer | 조건을 만족하는 동 수 (`limit` 무관) |
+| `totalCount` | Integer | 조건을 만족하는 동 수 (`limit` 무관). 법정동 매칭에 실패한 거래는 동 순위에서 빠지고 `gus` 건수에만 들어간다 |
 | `items[].rank` | Integer | 순위 |
 | `items[].bjdCd`, `dongName` | String | 동 |
 | `items[].sggCd`, `guName` | String | 구 |
 | `items[].count` | Integer | 예산 안 실거래 수 |
 | `items[].median` | Long | 예산 안 거래의 중위값 (만원). 월세면 월세 |
 | `items[].sampleShortage` | Boolean | `count < minSample` (F3-5, 순위에서 빼지 않는다) |
-| `items[].mainHouseType` | String | 예산 안 거래가 가장 많은 유형 |
+| `items[].mainHouseType` | String | 예산 안 거래가 가장 많은 유형. 같으면 apt → villa → officetel |
 | `items[].jeonseRatio` | JeonseRatio \| null | `mainHouseType` 의 동 기준 전세가율 (참고) |
 | `gus[]` | Object[] | 25개 구 전부. `{sggCd, name, count}` 구별 예산 안 거래 수 (지도용) |
 
@@ -857,7 +857,7 @@
 }
 ```
 
-**Error** — `BUDGET-001` (거래 유형별 필수 상한 누락), `COMMON-001`
+**Error** — `BUDGET-001` (거래 유형별 필수 상한 누락), `COMMON-001` (`deal` 누락, 음수 상한, `sort`·`limit` 값 오류)
 
 ---
 

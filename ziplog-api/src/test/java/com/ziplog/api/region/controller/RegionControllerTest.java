@@ -19,12 +19,16 @@ import com.ziplog.api.region.dto.DongSearchResponseDto;
 import com.ziplog.api.region.dto.GuListResponseDto;
 import com.ziplog.api.region.service.RegionService;
 import com.ziplog.api.stat.dto.DealCards;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto.JeonseCost;
+import com.ziplog.api.stat.dto.MonthlyCostResponseDto.WolseCost;
 import com.ziplog.api.stat.dto.Period;
 import com.ziplog.api.stat.dto.Stat;
 import com.ziplog.api.stat.dto.TrendCard;
 import com.ziplog.api.stat.dto.TrendPoint;
 import com.ziplog.api.stat.dto.WolseBandStat;
 import com.ziplog.api.stat.dto.WolseCard;
+import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.List;
 import org.mockito.ArgumentCaptor;
@@ -161,5 +165,24 @@ class RegionControllerTest {
         mockMvc.perform(get("/api/regions/dongs").param("minCount", "many"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON-001"));
+    }
+
+    @Test
+    @DisplayName("동 월 부담액 추정 조회 : 성공 - rate 없으면 null 로 넘기고 dep 는 필터로")
+    void getDongMonthlyCosts_success() throws Exception {
+        // given
+        given(regionService.getDongMonthlyCosts(eq("1168010100"), eq(null), any()))
+                .willReturn(new MonthlyCostResponseDto(new BigDecimal("4.0"), new JeonseCost(137L, 388),
+                        new WolseCost(DepositBand.D2, 79L, 96)));
+
+        // when, then
+        mockMvc.perform(get("/api/regions/dongs/1168010100/monthly-costs").param("dep", "d2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.rate").value(4.0))
+                .andExpect(jsonPath("$.wolse.dep").value("d2"));
+
+        ArgumentCaptor<FilterRequestDto> captor = ArgumentCaptor.forClass(FilterRequestDto.class);
+        then(regionService).should().getDongMonthlyCosts(eq("1168010100"), eq(null), captor.capture());
+        assertThat(captor.getValue().getDep()).isEqualTo("d2");
     }
 }

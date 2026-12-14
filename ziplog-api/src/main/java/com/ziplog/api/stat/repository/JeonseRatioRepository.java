@@ -78,6 +78,14 @@ public interface JeonseRatioRepository extends Repository<Trade, Long> {
             + GROUP_CELL, nativeQuery = true)
     List<RatioCellRow> findDongCells(@Param("bjdCd") String bjdCd, @Param("q") StatQuery q);
 
+    // 여러 동 × 유형 × 크기 (4.12 결과 동들)
+    @Query(value = SELECT_CELL
+            + SALE + "                 , t.bjd_cd AS group_key\n" + SALE_FILTER + "                       AND t.bjd_cd IN (:bjdCds)\n"
+            + UNION_ALL
+            + JEONSE + "                 , r.bjd_cd AS group_key\n" + JEONSE_FILTER + "                       AND r.bjd_cd IN (:bjdCds)\n"
+            + GROUP_CELL, nativeQuery = true)
+    List<RatioCellRow> findDongCellsIn(@Param("bjdCds") Collection<String> bjdCds, @Param("q") StatQuery q);
+
     // 건물 × 크기 (4.8·4.9). 건물마다 유형이 하나라 유형은 건물 유형 하나다
     @Query(value = SELECT_CELL
             + SALE + "                 , CAST(t.building_id AS varchar) AS group_key\n" + SALE_FILTER
