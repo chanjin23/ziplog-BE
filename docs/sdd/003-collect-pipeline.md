@@ -200,7 +200,7 @@ INSERT 는 `CollectMapper.xml` 의 `insertRawItems` 가 `rawTable`·`columns` �
 ./gradlew :ziplog-batch:bootRun --args='--collect.request=ALL:ALL:2023-12:2026-11'   # 종류·구 전체 (단위 한도 확인)
 ```
 
-- 형식: `{종류 콤마|ALL}:{구 콤마|ALL}:{시작 yyyy-MM}:{끝 yyyy-MM}`
+- 형식: `{종류 콤마|ALL}:{법정동코드 5자리 콤마|ALL}:{시작 yyyy-MM}:{끝 yyyy-MM}` (법정동코드 앞 5자리 = 시군구 단위, API `LAWD_CD`)
 - 출력: `requestId`, `unitCount`, 예상 호출 수(단위 수 × 평균 페이지). 검증 실패 시 사유를 출력하고 종료 코드 1
 - 이 모드에서는 스케줄러·폴링·웹을 켜지 않는다 (D7). Flyway migrate 는 평소처럼 돈다
 

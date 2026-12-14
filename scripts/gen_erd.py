@@ -8,6 +8,7 @@ DB 메타데이터로 Mermaid ERD 생성 -> docs/erd/
 """
 import collections
 import pathlib
+import re
 import subprocess
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -68,6 +69,12 @@ def col_type(udt, ln):
     return TYPE.get(udt, udt)
 
 
+def short_name(comment):
+    """테이블 COMMENT 첫 문장에서 괄호·출처기관을 뺀 한글 이름 (다이어그램 라벨용)"""
+    first = comment.split(". ")[0]
+    return re.sub(r"\s*\([^)]*\)", "", first).removeprefix("국토교통부 ").strip()
+
+
 def main():
     tables, tcomment = collections.OrderedDict(), {}
     for sch, tb, col, udt, ln, nul, cmt, pk, fk, uk, tcmt in query(SQL_COLUMNS):
@@ -86,7 +93,8 @@ def main():
         lines += [f'    {alias(a)} {card} {alias(b)} : "{label}"' for a, card, b, label in rels]
         lines.append("")
         for k in order:
-            lines.append(f'    {alias(k)}["{k}"] {{')
+            kor = short_name(tcomment[k])
+            lines.append(f'    {alias(k)}["{k}' + (f" ({kor})" if kor else "") + '"] {')
             for c in tables[k]:
                 keys = ",".join(name for name, on in (("PK", c["pk"]), ("FK", c["fk"]), ("UK", c["uk"] and not c["pk"])) if on)
                 if not full and not keys:
