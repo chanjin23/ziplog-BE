@@ -3,7 +3,7 @@
 서울 아파트·빌라(연립다세대)·오피스텔 실거래가 분석 서비스 백엔드.
 국토교통부 실거래가 Open API 6종(유형 3 × 매매·전월세)을 수집해 **원천(raw) → 정제(core)** 로 적재한다. 화면 API 는 core 를 직접 집계한다 (집계 `mart` 테이블은 MVP 에 없음).
 
-> 현재 단계: **DB 모델링 완료** (Flyway V1~V21), Gradle 멀티모듈(`ziplog-db / api / batch`), **수집(API → raw) 구현** (SDD-003 1단계). raw → core 정제와 조회 API 는 아직 구현 전이다.
+> 현재 단계: **DB 모델링 완료** (Flyway V1~V22), Gradle 멀티모듈(`ziplog-db / api / batch`), **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계). 조회 API 는 아직 구현 전이다.
 
 ## 기술 스택
 
@@ -73,7 +73,7 @@ docker compose up -d
 batch 기동 로그에 아래가 보이면 성공 (이미 적용된 DB 면 `Schema "public" is up to date`):
 
 ```
-Successfully applied 21 migrations to schema "public", now at version v21
+Successfully applied 22 migrations to schema "public", now at version v22
 ```
 
 ### 수동 수집 요청 (백필·재수집)
@@ -87,6 +87,7 @@ Successfully applied 21 migrations to schema "public", now at version v21
 
 - 종류: `APT_TRADE, APT_RENT, RH_TRADE, RH_RENT, OFFI_TRADE, OFFI_RENT`. 한 요청은 단위(종류 × 구 × 월) 1,000개까지
 - 진행 중 요청과 범위가 겹치면 거절된다. 결과는 `raw.collect_request`(요청), `raw.collect_job`(단위) 에서 본다
+- 수집이 끝나면 같은 Job 의 `applyStep` 이 core 에 반영한다 (`core.building / trade / rent`). 단위별 반영 건수는 `raw.collect_job.core_loaded_count`, 변환 불가로 버린 행 = `loaded_count - core_loaded_count` (SDD-003 §10)
 - **API 당 일일 10,000건 한도**가 있다. 등록 로그의 "예상 호출 수" 를 확인한다
 
 두 앱 모두 레포 루트의 `.env` 를 읽는다 (`bootRun` 작업 디렉터리가 루트로 고정돼 있다).

@@ -68,7 +68,8 @@ class CollectJobIntegrationTest extends IntegrationTestSupport {
     void cleanUp() {
         // IDENTITY 는 되돌리지 않는다: requestId 가 JobInstance 키라 테스트 간에 겹치면 안 된다
         jdbcTemplate.execute("""
-                TRUNCATE raw.molit_apt_trade_raw, raw.molit_apt_rent_raw, raw.molit_rh_trade_raw,
+                TRUNCATE core.trade, core.rent, core.building,
+                         raw.molit_apt_trade_raw, raw.molit_apt_rent_raw, raw.molit_rh_trade_raw,
                          raw.molit_rh_rent_raw, raw.molit_offi_trade_raw, raw.molit_offi_rent_raw,
                          raw.collect_job, raw.collect_request
                 """);

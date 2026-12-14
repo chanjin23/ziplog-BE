@@ -11,7 +11,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
 
 /**
- * collectJob: 수집 요청 1건 = JobExecution 1개 (JobParameters requestId). Step 하나, Tasklet 이 단위를 하나씩 처리 (D3)
+ * collectJob: 수집 요청 1건 = JobExecution 1개 (JobParameters requestId) (D3).
+ * collectStep(API → raw, 단위를 하나씩) → applyStep(raw → core, 반영 대기 단위 전부) (D17)
  */
 @Configuration
 @RequiredArgsConstructor
@@ -19,16 +20,19 @@ public class CollectJobConfig {
 
     public static final String JOB_NAME = "collectJob";
     public static final String STEP_NAME = "collectStep";
+    public static final String APPLY_STEP_NAME = "applyStep";
     public static final String PARAM_REQUEST_ID = "requestId";
 
     private final JobRepository jobRepository;
     private final PlatformTransactionManager transactionManager;
 
     @Bean
-    public Job collectJob(Step collectStep, CollectJobListener collectJobListener) {
+    public Job collectJob(Step collectStep, Step applyStep, CollectJobListener collectJobListener) {
+        // collectStep 이 FAILED(한도 초과 등)면 applyStep 은 돌지 않는다. 받은 단위는 다음 요청이 반영한다
         return new JobBuilder(JOB_NAME, jobRepository)
                 .listener(collectJobListener)
                 .start(collectStep)
+                .next(applyStep)
                 .build();
     }
 
@@ -36,6 +40,13 @@ public class CollectJobConfig {
     public Step collectStep(CollectUnitTasklet collectUnitTasklet) {
         return new StepBuilder(STEP_NAME, jobRepository)
                 .tasklet(collectUnitTasklet, transactionManager)
+                .build();
+    }
+
+    @Bean
+    public Step applyStep(CoreApplyTasklet coreApplyTasklet) {
+        return new StepBuilder(APPLY_STEP_NAME, jobRepository)
+                .tasklet(coreApplyTasklet, transactionManager)
                 .build();
     }
 }
