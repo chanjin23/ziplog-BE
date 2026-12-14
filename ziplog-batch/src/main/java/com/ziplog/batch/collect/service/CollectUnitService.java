@@ -4,7 +4,7 @@ import com.ziplog.batch.collect.client.MolitApiClient;
 import com.ziplog.batch.collect.client.MolitApiType;
 import com.ziplog.batch.collect.client.MolitPage;
 import com.ziplog.batch.collect.dto.CollectUnit;
-import com.ziplog.batch.collect.repository.CollectRepository;
+import com.ziplog.batch.collect.mapper.CollectMapper;
 import com.ziplog.batch.common.config.CollectProperties;
 import com.ziplog.batch.common.exception.ErrorCode;
 import com.ziplog.batch.common.exception.GlobalException;
@@ -31,15 +31,15 @@ public class CollectUnitService {
     public static final String STATUS_FAILED = "FAILED";
 
     private final MolitApiClient molitApiClient;
-    private final CollectRepository collectRepository;
+    private final CollectMapper collectMapper;
     private final CollectProperties properties;
     private final TransactionTemplate newTransaction;
     private final Set<String> warnedFields = ConcurrentHashMap.newKeySet();
 
-    public CollectUnitService(MolitApiClient molitApiClient, CollectRepository collectRepository,
+    public CollectUnitService(MolitApiClient molitApiClient, CollectMapper collectMapper,
                               CollectProperties properties, PlatformTransactionManager transactionManager) {
         this.molitApiClient = molitApiClient;
-        this.collectRepository = collectRepository;
+        this.collectMapper = collectMapper;
         this.properties = properties;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -49,7 +49,7 @@ public class CollectUnitService {
      * @return SUCCESS / FAILED. 일일 한도 초과면 단위를 FAILED 로 기록한 뒤 MOLIT-003 예외를 다시 던진다 (D9)
      */
     public String collect(CollectUnit unit, long requestId, Long jobExecutionId) {
-        long collectJobId = newTransaction.execute(status -> collectRepository.insertJob(unit, requestId, jobExecutionId));
+        long collectJobId = newTransaction.execute(status -> collectMapper.insertJob(unit, requestId, jobExecutionId));
         Progress progress = new Progress();
         try {
             MolitPage first = fetch(unit, 1, progress);
@@ -100,14 +100,22 @@ public class CollectUnitService {
 
     private void load(CollectUnit unit, long collectJobId, int pageNo, MolitPage page, Progress progress) {
         warnUnknownFields(unit.apiType(), page.items());
+        if (page.items().isEmpty()) {
+            return;
+        }
+        // 응답에 없는 필드는 NULL
+        List<String> fields = unit.apiType().getFields();
+        List<List<String>> rows = page.items().stream()
+                .map(item -> fields.stream().map(item::get).toList())
+                .toList();
         int startItemNo = (pageNo - 1) * properties.numOfRows() + 1;
         Integer inserted = newTransaction.execute(status ->
-                collectRepository.insertRawItems(unit.apiType(), collectJobId, startItemNo, page.items()));
+                collectMapper.insertRawItems(unit.apiType(), collectJobId, startItemNo, rows));
         progress.loaded += inserted == null ? 0 : inserted;
     }
 
     private void finish(long collectJobId, String status, Progress progress, String errorMessage) {
-        newTransaction.executeWithoutResult(tx -> collectRepository.finishJob(collectJobId, status,
+        newTransaction.executeWithoutResult(tx -> collectMapper.finishJob(collectJobId, status,
                 progress.totalCount, progress.pages, progress.loaded, progress.resultCode, progress.resultMsg,
                 errorMessage));
     }

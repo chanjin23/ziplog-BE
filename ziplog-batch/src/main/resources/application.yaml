@@ -20,6 +20,13 @@ spring:
       pool:
         size: 2                       # 폴링이 긴 Job 을 도는 동안에도 정기 요청 등록 (SDD-003 D15)
 
+# 수집 SQL 은 MyBatis XML 매퍼 (SDD-003 D16). 배열·YearMonth 는 매퍼에서 typeHandler 를 명시한다
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  type-aliases-package: com.ziplog.batch.collect.dto,com.ziplog.batch.collect.mapper,com.ziplog.batch.common.mybatis
+  configuration:
+    map-underscore-to-camel-case: true
+
 # 상주 프로세스는 actuator(health) 만 연다 (TRD A11). api 앱(8080)과 겹치지 않게 8081
 server:
   port: 8081

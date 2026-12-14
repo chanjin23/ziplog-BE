@@ -1,0 +1,216 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!-- 수집 SQL (SDD-003 §4·§5). 배열·YearMonth 는 typeHandler 를 명시한다.
+     INSERT/UPDATE … RETURNING 은 <select flushCache="true"> 로 둬서 세션 캐시를 타지 않게 한다 -->
+<mapper namespace="com.ziplog.batch.collect.mapper.CollectMapper">
+
+    <resultMap id="collectRequest" type="CollectRequest">
+        <constructor>
+            <idArg column="collect_request_id" javaType="_long"/>
+            <arg column="source" javaType="string"/>
+            <arg column="status" javaType="string"/>
+            <arg column="data_types" javaType="list" typeHandler="MolitApiTypeListTypeHandler"/>
+            <arg column="sgg_cds" javaType="list" typeHandler="StringListTypeHandler"/>
+            <arg column="from_ym" javaType="java.time.YearMonth" typeHandler="YearMonthTypeHandler"/>
+            <arg column="to_ym" javaType="java.time.YearMonth" typeHandler="YearMonthTypeHandler"/>
+            <arg column="unit_count" javaType="_int"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="collectJobStatusCount" type="CollectJobStatusCount">
+        <constructor>
+            <arg column="status" javaType="string"/>
+            <arg column="count" javaType="_long"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="collectAvgPages" type="CollectAvgPages">
+        <constructor>
+            <arg column="api_type" javaType="com.ziplog.batch.collect.client.MolitApiType"/>
+            <arg column="avg_pages" javaType="_double"/>
+        </constructor>
+    </resultMap>
+
+    <select id="findEnabledSggCds" resultType="string">
+        SELECT sgg_cd
+          FROM core.region
+         WHERE collect_enabled
+         ORDER BY sgg_cd
+    </select>
+
+    <select id="findAllSggCds" resultType="string">
+        SELECT sgg_cd
+          FROM core.region
+         ORDER BY sgg_cd
+    </select>
+
+    <!-- 등록 직렬화: 겹침 검사와 INSERT 사이에 다른 등록이 끼지 않게 한다 (상주 프로세스·수동 등록 프로세스) -->
+    <select id="lockRequestRegister" resultType="string" flushCache="true">
+        SELECT pg_advisory_xact_lock(hashtext('raw.collect_request'))
+    </select>
+
+    <select id="countOverlappedRequests" resultType="_long">
+        <![CDATA[
+        SELECT count(*)
+          FROM raw.collect_request
+         WHERE status IN ('PENDING', 'RUNNING')
+           AND data_types && #{types, typeHandler=MolitApiTypeListTypeHandler}
+           AND sgg_cds && #{sggCds, typeHandler=StringListTypeHandler}
+           AND from_ym <= #{to, typeHandler=YearMonthTypeHandler}
+           AND to_ym >= #{from, typeHandler=YearMonthTypeHandler}
+        ]]>
+    </select>
+
+    <select id="insertRequest" resultType="_long" flushCache="true">
+        INSERT INTO raw.collect_request (
+               source
+             , data_types
+             , sgg_cds
+             , from_ym
+             , to_ym
+             , reason
+             , unit_count
+        ) VALUES (
+               #{source}
+             , #{types, typeHandler=MolitApiTypeListTypeHandler}
+             , #{sggCds, typeHandler=StringListTypeHandler}
+             , #{from, typeHandler=YearMonthTypeHandler}
+             , #{to, typeHandler=YearMonthTypeHandler}
+             , #{reason}
+             , #{unitCount}
+        )
+        RETURNING collect_request_id
+    </select>
+
+    <select id="findRequest" resultMap="collectRequest">
+        SELECT collect_request_id
+             , source
+             , status
+             , data_types
+             , sgg_cds
+             , from_ym
+             , to_ym
+             , unit_count
+          FROM raw.collect_request
+         WHERE collect_request_id = #{requestId}
+    </select>
+
+    <!-- 폴링: 가장 오래된 PENDING 1건을 RUNNING 으로 가져온다 -->
+    <select id="claimNextRequest" resultType="long" flushCache="true">
+        UPDATE raw.collect_request
+           SET status = 'RUNNING'
+             , started_at = now()
+         WHERE collect_request_id = (
+               SELECT collect_request_id
+                 FROM raw.collect_request
+                WHERE status = 'PENDING'
+                ORDER BY requested_at, collect_request_id
+                LIMIT 1
+                  FOR UPDATE SKIP LOCKED
+               )
+        RETURNING collect_request_id
+    </select>
+
+    <update id="updateRequestExecution">
+        UPDATE raw.collect_request
+           SET batch_job_execution_id = #{jobExecutionId}
+         WHERE collect_request_id = #{requestId}
+    </update>
+
+    <update id="finishRequest">
+        UPDATE raw.collect_request
+           SET status = #{status}
+             , error_message = #{errorMessage}
+             , finished_at = now()
+         WHERE collect_request_id = #{requestId}
+    </update>
+
+    <select id="countJobsByStatus" resultMap="collectJobStatusCount">
+        SELECT status
+             , count(*) AS count
+          FROM raw.collect_job
+         WHERE collect_request_id = #{requestId}
+         GROUP BY status
+    </select>
+
+    <!-- 예상 호출 수: 종류별 평균 호출 페이지 수 (적재 이력이 없으면 서비스가 1 로 본다) -->
+    <select id="findAvgPagesByType" resultMap="collectAvgPages">
+        SELECT api_type
+             , avg(GREATEST(page_count, 1)) AS avg_pages
+          FROM raw.collect_job
+         WHERE status = 'SUCCESS'
+         GROUP BY api_type
+    </select>
+
+    <select id="insertJob" resultType="_long" flushCache="true">
+        INSERT INTO raw.collect_job (
+               api_type
+             , lawd_cd
+             , deal_ymd
+             , status
+             , collect_request_id
+             , batch_job_execution_id
+        ) VALUES (
+               #{unit.apiType}
+             , #{unit.lawdCd}
+             , #{unit.dealYmd}
+             , 'RUNNING'
+             , #{requestId}
+             , #{jobExecutionId}
+        )
+        RETURNING collect_job_id
+    </select>
+
+    <!-- result_msg 는 VARCHAR(200) 이라 잘라서 넣는다 -->
+    <update id="finishJob">
+        UPDATE raw.collect_job
+           SET status = #{status}
+             , total_count = #{totalCount}
+             , page_count = #{pageCount}
+             , loaded_count = #{loadedCount}
+             , result_code = #{resultCode}
+             , result_msg = left(#{resultMsg}, 200)
+             , error_message = #{errorMessage}
+             , finished_at = now()
+         WHERE collect_job_id = #{collectJobId}
+    </update>
+
+    <!-- raw 적재: 테이블·컬럼은 MolitApiType enum 값이라 ${} 치환이 안전하다. 값은 전부 #{} 바인딩.
+         1,000행 × 최대 27개 = 27,000 파라미터로 PostgreSQL 한도(65,535) 안 -->
+    <insert id="insertRawItems">
+        INSERT INTO ${type.rawTable} (
+               collect_job_id
+             , item_no
+             <foreach collection="type.columns" item="column">
+             , ${column}
+             </foreach>
+        ) VALUES
+        <foreach collection="rows" item="row" index="index" separator=",">
+        (
+               #{collectJobId}
+             , #{startItemNo} + #{index}
+             <foreach collection="row" item="value">
+             , #{value, jdbcType=VARCHAR}
+             </foreach>
+        )
+        </foreach>
+    </insert>
+
+    <!-- 기동 시 정리 (SDD-003 D10) -->
+    <update id="failRunningJobs">
+        UPDATE raw.collect_job
+           SET status = 'FAILED'
+             , error_message = #{errorMessage}
+             , finished_at = now()
+         WHERE status = 'RUNNING'
+    </update>
+
+    <update id="failRunningRequests">
+        UPDATE raw.collect_request
+           SET status = 'FAILED'
+             , error_message = #{errorMessage}
+             , finished_at = now()
+         WHERE status = 'RUNNING'
+    </update>
+</mapper>
