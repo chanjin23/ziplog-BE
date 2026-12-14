@@ -113,7 +113,7 @@
 | `page` | Integer | `0` | 0부터 시작 |
 | `pageSize` | Integer | `30` | 최대 100 |
 
-`size` 가 크기 필터 이름이라 Spring `Pageable` 기본 바인딩(`page`, `size`)을 쓰지 않는다 (API3).
+`size` 가 크기 필터 이름이라 Spring `Pageable` 기본 바인딩(`page`, `size`)을 쓰지 않는다 (API3). `page < 0`, `pageSize` 가 1~100 밖이거나 숫자가 아니면 `400 COMMON-001`.
 
 ### 2.3 값 표현
 
@@ -227,10 +227,10 @@
 | 필드 | 타입 | 설명 |
 |---|---|---|
 | `houseType` | String | 주거 유형 |
-| `size` | String | 계산한 크기 구간. 요청 `size=all` 이면 그 유형·계산 단위에서 전세 거래가 가장 많은 구간 (API22) |
+| `size` | String | 계산한 크기 구간. 요청 `size=all` 이면 그 유형·계산 단위에서 전세 거래가 가장 많은 구간 (API22). 같으면 매매가 많은 구간, 그다음 앞 구간. 건물은 건물 거래로 고르고 동으로 대체할 때도 같은 구간을 쓴다 |
 | `ratio` | Decimal \| null | 전세가율. 매매·전세 중 하나라도 없으면 `null` |
-| `level` | String \| null | `normal`(caution 미만) / `caution` / `high`(high 이상). 기준은 설정 `jeonseRatio` |
-| `basis` | String | `building` / `dong`. 건물 표본이 `minSampleBuilding` 미만이면 동 × 유형 × 크기로 대신 (F4-2) |
+| `level` | String \| null | `normal`(caution 미만) / `caution` / `high`(high 이상). 기준은 설정 `jeonseRatio`. 반올림한 `ratio` 로 판정 |
+| `basis` | String | `building` / `dong`. 건물 표본이 `minSampleBuilding` 미만이면 동 × 유형 × 크기로 대신 (F4-2). 법정동 매칭에 실패한 건물은 대신할 동이 없어 `building` |
 | `saleCount` | Integer | 계산에 쓴 매매 건수 |
 | `jeonseCount` | Integer | 계산에 쓴 전세 건수 |
 | `sampleShortage` | Boolean | 둘 중 하나라도 `minSample` 미만 |
@@ -596,7 +596,7 @@
 |---|---|
 | Method | `GET` |
 | URL | `/api/buildings` |
-| 설명 | 동 상세의 건물(단지) 목록. 건물마다 거래 유형별 중위값·거래 수와 전세가율 (PRD F2-5). 기간 안 거래가 0건인 건물은 제외 |
+| 설명 | 동 상세의 건물(단지) 목록. 건물마다 거래 유형별 중위값·거래 수와 전세가율 (PRD F2-5). 기간 안 거래(매매 + 전세 + `dep` 구간 월세)가 0건인 건물은 제외 |
 | 데모 출처 | `DongPage` 건물 표 |
 
 **Query Parameters**
@@ -605,7 +605,7 @@
 |---|---|---|---|---|
 | `bjdCd` | String | O | | 법정동코드 |
 | `house`, `size`, `period`, `renew`, `dep` | | | | 공통 필터 (§2.1). `dep` 없으면 서울 전체 최다 구간 (API21) |
-| `sort` | String | | `count` | `count`(거래 수 합계 많은 순) / `name` |
+| `sort` | String | | `count` | `count`(매매·전세·월세 거래 수 합계 많은 순) / `name`(건물명 순). 같으면 `buildingId` 순. 그 밖의 값은 `400 COMMON-001` |
 | `page`, `pageSize` | | | `0`, `30` | 페이징 (§2.2) |
 
 **Response** — PageResponse
@@ -646,7 +646,7 @@
 }
 ```
 
-**Error** — `REGION-002`, `COMMON-001` (`bjdCd` 누락)
+**Error** — `REGION-002`, `COMMON-001` (`bjdCd` 누락, `sort`·페이징 값 오류)
 
 ---
 
@@ -679,10 +679,10 @@
 | `name` | String | 건물명 |
 | `houseType` | String | 주거 유형 |
 | `sggCd`, `guName` | String | 구 |
-| `bjdCd`, `dongName` | String | 동 |
+| `bjdCd`, `dongName` | String \| null | 동. 법정동 매칭에 실패한 건물은 `null` (구 이름은 `core.region` 에서) |
 | `jibun` | String | 지번 |
 | `tradeCount24m` | Integer | 최근 24개월 전체 거래 수 (필터 무관) |
-| `areas[]` | Decimal[] | 거래된 전용면적. 중복 제거, 오름차순 |
+| `areas[]` | Decimal[] | 최근 24개월 거래된 전용면적 (필터 무관, 해제 제외). 중복 제거, 오름차순 |
 | `period` | Period | |
 | `sale`, `jeonse`, `wolse` | DealCards | |
 | `jeonseRatio` | JeonseRatio | 건물 우선, 부족하면 동 × 유형 × 크기 |
@@ -739,7 +739,7 @@
 |---|---|
 | Method | `GET` |
 | URL | `/api/buildings/{buildingId}/trades` |
-| 설명 | 계약일 최신순. 해제 거래 제외 (API19). **기간은 항상 최근 24개월** (PRD F2-6) |
+| 설명 | 계약일 최신순 (같은 날은 나중에 적재된 순). 해제 거래 제외 (API19). **기간은 항상 최근 24개월** (PRD F2-6) |
 | 데모 출처 | `BuildingPage` 거래 표 |
 
 **Path Variables** — `buildingId` (Long)
@@ -748,7 +748,7 @@
 
 | 파라미터 | 타입 | 필수 | 기본값 | 설명 |
 |---|---|---|---|---|
-| `type` | String | | `all` | `all` / `sale` / `jeonse` / `wolse`. 화면의 거래 탭. 필터 `deal` 과 겹치지 않게 이름을 다르게 둔다 |
+| `type` | String | | `all` | `all` / `sale` / `jeonse` / `wolse`. 화면의 거래 탭. 필터 `deal` 과 겹치지 않게 이름을 다르게 둔다. 그 밖의 값은 `400 COMMON-001` |
 | `house`, `size`, `renew` | | | | 공통 필터 (§2.1). `period` 는 적용하지 않는다 |
 | `page`, `pageSize` | | | `0`, `30` | 페이징 (§2.2) |
 
@@ -764,7 +764,7 @@
 | `content[].deposit` | Long \| null | 보증금 (만원). 전세·월세만 |
 | `content[].monthlyRent` | Long \| null | 월세 (만원). 전세는 0, 매매는 `null` |
 | `content[].contractType` | String \| null | `new` / `renewal`. 매매이거나 원천 값이 비면 `null` |
-| `content[].reporting` | Boolean | 최근 1개월(신고 진행 중) 거래 |
+| `content[].reporting` | Boolean | 최근 1개월(신고 진행 중) 거래. 계약월이 집계 마지막 달(`periodEndYm`)이면 `true` |
 | `page`, `pageSize`, `totalElements`, `hasNext` | | §3.6 |
 
 **Example** — `GET /api/buildings/10231/trades?type=all&page=0&pageSize=30`
@@ -890,6 +890,9 @@ PRD §9 의 설정값(크기 구간, 보증금 구간, 전세가율 기준, 기�
 | `trendMonths` | Integer | 추이 개월 수 (24) |
 | `houseTypes[]` | Object[] | `{code, label}` 주거 유형 |
 | `dealTypes[]` | Object[] | `{code, label}` 거래 유형 |
+| `contractTypes[]` | Object[] | `{code, label}` 전월세 계약구분 (`new` 신규 / `renewal` 갱신, 4.11) |
+| `jeonseRatioLevels[]` | Object[] | `{code, label}` 전세가율 등급 (`normal` 일반 / `caution` 주의 / `high` 높음) |
+| `ratioBases[]` | Object[] | `{code, label}` 전세가율 계산 단위 (`building` 건물 기준 / `dong` 동 평균 기준, F4-2) |
 | `sizeBands[]` | Object[] | `{code, label, minArea, maxArea}` 크기 구간. 하한 초과·상한 이하, `null` 은 제한 없음 |
 | `depositBands[]` | Object[] | `{code, label, min, max}` 월세 보증금 구간 (만원) |
 | `jeonseRatio.caution` | Decimal | 주의 기준 (0.7) |

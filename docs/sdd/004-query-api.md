@@ -2,7 +2,7 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **설계 확정** (2026-12-14). 구현 중: PR ①·② 완료, PR ③·④ 예정 (§9) |
+| 상태 | **설계 확정** (2026-12-14). 구현 중: PR ①·②·③ 완료, PR ④ 예정 (§9) |
 | 작성일 | 2026-12-14 |
 | 범위 | `docs/API.md` §4 화면 API 12개(4.1~4.12)와 §5.1 `/api/meta`. 패키지, 집계 SQL 방식, 기준일·기간, 필터 해석, 코드값, 테스트, 구현 순서 |
 | 스택 | Spring Boot 4.2 Web MVC, Spring Data JPA (Hibernate, 네이티브 `@Query`), MapStruct, PostgreSQL 17 (`ziplog-api`) |
@@ -59,32 +59,33 @@ com.ziplog.api
 │   └── service      RegionService, RegionValidate
 ├── building        # 4.8~4.11  /api/buildings/**
 │   ├── controller   BuildingController
-│   ├── dto          BuildingListResponseDto, BuildingDetailResponseDto, BuildingTradeResponseDto
+│   ├── dto          BuildingListResponseDto(목록 한 줄), BuildingDetailResponseDto, BuildingTradeResponseDto(거래 한 건)
 │   ├── entity       Building
-│   ├── mapper       BuildingMapper (MapStruct)
-│   ├── repository   BuildingRepository (+ 건물 목록·거래 내역 네이티브 쿼리)
+│   ├── repository   BuildingRepository (+ 거래 면적 네이티브 쿼리), BuildingTradeRepository (4.11 매매 ∪ 전월세)
 │   └── service      BuildingService, BuildingValidate
 ├── budget          # 4.12  /api/budget-recommendations
 │   ├── controller · dto · repository · service
 ├── meta            # 5.1  /api/meta
 │   ├── controller · dto · service     (기준일은 stat 의 PeriodService)
 ├── stat            # 공용 집계: 필터 해석, 기간, Stat·DealCards·JeonseRatio·월 부담액
-│   ├── dto          StatFilter(정규화된 필터), StatQuery(SQL 파라미터 묶음), DataBaseline(기준일·끝 달), Period, Stat, TrendPoint, DealCards, JeonseRatio,
+│   ├── dto          StatFilter(정규화된 필터), StatQuery(SQL 파라미터 묶음), DataBaseline(기준일·끝 달), Period, Stat, TrendPoint, DealCards, DealStats(4.8 한 줄),
+│   │                JeonseRatio, RatioTarget(건물 전세가율 대상),
 │   │                MonthlyCostResponseDto(4.7·4.10 공용)
 │   ├── entity       Trade, Rent
-│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계), ActivityRepository (머리글 건수),
+│   ├── repository   TradeStatRepository, RentStatRepository (네이티브 집계), JeonseRatioRepository (유형 × 크기 칸),
+│   │                ActivityRepository (머리글 건수),
 │   │                DataDateRepository (기준일)
 │   └── service      FilterResolver, PeriodService, DealCardsService, JeonseRatioService, MonthlyCostService
 └── common
     ├── aop          로깅 AOP (controller·service, 컨벤션 §13)
-    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType, DongSort (§5.6)
+    ├── code         HouseType, DealType, SizeBand, DepositBand, ContractType, JeonseRatioLevel, RentType, DongSort, BuildingSort, TradeTab, RatioBasis (§5.6)
     ├── config       SettingProperties (@ConfigurationProperties "ziplog.settings"), SettingConfig (KST Clock)
-    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), CodeLabelDto, PageRequestDto(4.8 에서 추가)
+    ├── dto          PageResponse, FilterRequestDto(공통 필터 쿼리), CodeLabelDto, PageRequestDto(페이징 쿼리)
     └── exception    GlobalException, ErrorCode, ErrorResponse, GlobalExceptionHandler
 ```
 
 - 클래스 이름은 구현하며 바뀔 수 있다. 정해 두는 것은 **패키지 경계**: 화면 리소스 패키지는 `stat` 을 호출하고, `stat` 은 리소스 패키지를 모른다
-- `mapper` 는 MapStruct (엔티티 → DTO). 집계 결과는 프로젝션을 서비스가 DTO 로 조립한다
+- `mapper` 는 MapStruct (엔티티 → DTO). 집계 결과는 프로젝션을 서비스가 DTO 로 조립한다. 건물 응답(4.8·4.9)도 머리글보다 집계 필드가 많아 서비스가 빌더로 조립하고 `BuildingMapper` 는 두지 않았다
 
 ---
 
@@ -189,7 +190,16 @@ dep 요청 없음 → 같은 필터(house, size, period, renew)로 서울 전체
 
 - 전세가율(3.5) = 전세 보증금 중위값 ÷ 매매 중위값, 같은 유형·크기 구간. `size=all` 이면 그 계산 단위에서 전세 거래가 가장 많은 크기 구간 (D10)
 - 건물(4.8·4.9): 건물 × 크기의 매매·전세가 둘 다 `minSampleBuilding` 이상이면 `basis = building`, 아니면 동 × 유형 × 크기로 다시 계산하고 `basis = dong`
+- 구현: `JeonseRatioRepository` 가 크기 필터 없이 (단위, 유형, 크기 구간, 매매/전세) 칸마다 중위값·건수를 한 번에 낸다. 크기 구간은 `CASE` 로 판정하고 경계는 설정값 (`StatQuery.size1Max~size3Max`). 기간·유형·갱신 필터와 해제 제외는 카드와 같다
+- 크기 고르기(`size=all`): 전세 건수 최다, 같으면 매매 건수 최다, 그다음 앞 구간. 거래가 전혀 없으면 `r1`
+- 건물의 크기는 **건물 거래로** 고르고, 동으로 대체할 때도 그 크기를 쓴다. 건물에 매매·전세가 하나도 없으면(월세만) 동 × 유형에서 고른다
+- `bjd_cd` 가 NULL 인 건물은 대체할 동이 없어 표본이 모자라도 `basis = building`
+- 건물 유형이 `house` 필터에 없으면 카드처럼 거래 0건으로 보고 `ratio = null`, `basis = building`
+- 등급은 표시하는 값(소수 둘째 자리 반올림)으로 판정한다 (0.695 → 0.70 → `caution`)
 - 등급: `ratio < caution` → `normal`, `< high` → `caution`, 그 이상 `high`
+- 4.8 건물 목록: 동 안 건물별 매매·전세·월세(적용한 `dep` 구간) 중위값을 한 번에 집계하고, 세 칸 거래 수 합이 0 인 건물은 뺀다 (그래서 `dep` 를 바꾸면 월세만 있던 건물이 빠질 수 있다). 정렬·페이징은 서비스가 하고, 전세가율은 그 페이지 건물만 계산한다
+- 4.9 `areas`: 최근 24개월 거래(해제 제외, 필터 무관)의 전용면적 중복 제거
+- 4.11 거래 내역: 같은 계약일은 적재 id 큰 순. 탭(`type`)은 거래 유형 목록 파라미터로 바꿔 SQL 모양을 고정한다. `period` 는 무시하고 `house, size, renew` 만 적용
 - 월 부담액(4.7·4.10) = `monthly_rent + deposit × rate ÷ 100 ÷ 12` 를 **거래마다** 계산한 뒤 중위값 (전세는 `monthly_rent = 0`). 월세는 §5.4 구간 안의 거래만
 
 ### 5.6 코드값 enum (D6)

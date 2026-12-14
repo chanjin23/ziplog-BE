@@ -60,6 +60,18 @@ public interface RentStatRepository extends Repository<Trade, Long> {
               FROM core.rent r
             """;
 
+    String BY_BUILDING = """
+            SELECT CAST(r.building_id AS varchar) AS groupKey
+                 , CASE WHEN r.rent_type = 'JEONSE' THEN 'jeonse'
+                        WHEN r.deposit <= :#{#q.dep1Max} THEN 'd1'
+                        WHEN r.deposit <= :#{#q.dep2Max} THEN 'd2'
+                        ELSE 'd3' END AS kind
+                 , round(percentile_cont(0.5) WITHIN GROUP (
+                        ORDER BY CASE WHEN r.rent_type = 'JEONSE' THEN r.deposit ELSE r.monthly_rent END)::numeric)::bigint AS median
+                 , count(*) AS count
+              FROM core.rent r
+            """;
+
     // 월세 기본 구간 판정용: 중위값 없이 구간별 건수만 (§5.4)
     String WOLSE_COUNT = """
             SELECT CASE WHEN r.deposit <= :#{#q.dep1Max} THEN 'd1'
@@ -106,4 +118,13 @@ public interface RentStatRepository extends Repository<Trade, Long> {
 
     @Query(value = WOLSE_COUNT + FILTER + "   AND r.rent_type = 'WOLSE'\n GROUP BY 1", nativeQuery = true)
     List<StatRow> findSeoulWolseCounts(@Param("q") StatQuery q);
+
+    @Query(value = STAT + FILTER + "   AND r.building_id = :buildingId\n GROUP BY 1", nativeQuery = true)
+    List<StatRow> findBuildingStats(@Param("buildingId") Long buildingId, @Param("q") StatQuery q);
+
+    @Query(value = TREND + FILTER + "   AND r.building_id = :buildingId\n GROUP BY 1, 2", nativeQuery = true)
+    List<TrendRow> findBuildingTrend(@Param("buildingId") Long buildingId, @Param("q") StatQuery q);
+
+    @Query(value = BY_BUILDING + FILTER + "   AND r.bjd_cd = :bjdCd\n GROUP BY 1, 2", nativeQuery = true)
+    List<GroupStatRow> findStatsGroupByBuildingInDong(@Param("bjdCd") String bjdCd, @Param("q") StatQuery q);
 }

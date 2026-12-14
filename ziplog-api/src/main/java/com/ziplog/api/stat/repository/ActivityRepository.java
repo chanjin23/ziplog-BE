@@ -68,4 +68,22 @@ public interface ActivityRepository extends Repository<Trade, Long> {
     long countBuildingsByDong(@Param("bjdCd") String bjdCd
                             , @Param("fromDate") LocalDate fromDate
                             , @Param("toDate") LocalDate toDate);
+
+    // 건물 전체 거래 수 (매매 + 전월세)
+    @Query(value = """
+            SELECT (SELECT count(*)
+                      FROM core.trade t
+                     WHERE t.building_id = :buildingId
+                       AND t.deal_date >= :fromDate
+                       AND t.deal_date < :toDate
+                       AND NOT t.is_canceled)
+                 + (SELECT count(*)
+                      FROM core.rent r
+                     WHERE r.building_id = :buildingId
+                       AND r.deal_date >= :fromDate
+                       AND r.deal_date < :toDate)
+            """, nativeQuery = true)
+    long countDealsByBuilding(@Param("buildingId") Long buildingId
+                            , @Param("fromDate") LocalDate fromDate
+                            , @Param("toDate") LocalDate toDate);
 }

@@ -33,6 +33,9 @@ public class MetaResponseDto {
     private int trendMonths;                    // 추이 개월 수 (24)
     private List<CodeLabelDto> houseTypes;      // 주거 유형
     private List<CodeLabelDto> dealTypes;       // 거래 유형
+    private List<CodeLabelDto> contractTypes;   // 전월세 계약구분 (4.11)
+    private List<CodeLabelDto> jeonseRatioLevels;   // 전세가율 등급
+    private List<CodeLabelDto> ratioBases;      // 전세가율 계산 단위
     private List<SizeBandSetting> sizeBands;    // {code, label, minArea, maxArea}
     private List<DepositBandSetting> depositBands;  // {code, label, min, max}
     private JeonseRatio jeonseRatio;            // {caution, high}
