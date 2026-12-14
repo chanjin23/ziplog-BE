@@ -26,15 +26,21 @@ com.ziplog.batch               # ziplog-batch 모듈
 │   ├── command      # 실행 인자 수동 요청 등록 (--collect.request)
 │   ├── dto
 │   ├── job          # Spring Batch Job·Step·Tasklet·Listener
-│   ├── repository   # JdbcTemplate + CollectSql
+│   ├── mapper       # MyBatis @Mapper (CollectMapper) + 도메인 전용 TypeHandler
 │   ├── scheduler    # @Scheduled 폴링·정기 수집, 기동 정리
 │   └── service
 └── common
     ├── config
-    └── exception
+    ├── exception
+    └── mybatis      # 공통 TypeHandler (YearMonth, VARCHAR[])
+
+ziplog-batch/src/main/resources/mapper   # MyBatis XML. 도메인 폴더 / {Domain}Mapper.xml
+└── collect/CollectMapper.xml
 ```
 
 도메인 내부: `controller / dto / entity / mapper / repository / service` (필요한 것만 만든다). batch 는 위처럼 `client / command / job / scheduler` 를 더 쓴다. 검증 헬퍼는 `utils/XxxValidate`.
+
+**[변경]** `mapper` 는 모듈마다 뜻이 다르다: api 는 MapStruct(엔티티 → DTO, §7), batch 는 MyBatis 매퍼(SQL, §11). batch 에는 JPA·`repository` 가 없다 (TRD A8).
 
 ## 2. 이름 규칙
 
@@ -42,13 +48,14 @@ com.ziplog.batch               # ziplog-batch 모듈
 |---|---|---|
 | 컨트롤러 | `{Domain}Controller` | `TradeController` |
 | 서비스 | `{Domain}Service` (인터페이스 없이 클래스 하나) | `TradeService` |
-| 리포지토리 | `{Entity}Repository`, JDBC 직접 사용 시 `{Domain}JdbcRepository` | `AptTradeRepository` |
+| 리포지토리 (api, JPA) | `{Entity}Repository` | `AptTradeRepository` |
 | 검증 헬퍼 | `{Domain}Validate` | `TradeValidate` |
 | 요청 DTO | `{Domain}{Action}RequestDto` | `TradeSearchRequestDto` |
 | 응답 DTO | `{Domain}ResponseDto`, 목록은 `{Domain}ListResponseDto` | `TradeMonthlyResponseDto` |
 | 외부 API 원본 DTO | `{Source}{Data}Dto` + 중첩 `Item` | `MolitAptTradeDto.Item` |
-| 매퍼 | `{Domain}Mapper` | `TradeMapper` |
-| 상수 클래스 | `{Source}ApiConstants`, SQL 은 `{Domain}Sql` | `MolitApiConstants`, `CollectSql` |
+| 매퍼 | `{Domain}Mapper`. api 는 MapStruct, batch 는 MyBatis `@Mapper` + 같은 이름의 XML | `TradeMapper`, `CollectMapper` |
+| MyBatis TypeHandler | `{Java 타입}TypeHandler` | `YearMonthTypeHandler`, `StringListTypeHandler` |
+| 상수 클래스 | `{Source}ApiConstants` | `MolitApiConstants` |
 | API 경로 enum | `{Source}ApiPath` | `MolitApiPath` |
 | 메서드 | 조회 `get…`/`find…`, 생성 `create…`, 수정 `update…`, 외부 호출 `fetch…`, 적재 `upsert…`/`load…` | `fetchTradeData()` |
 
@@ -238,22 +245,44 @@ public class TradeController {
 
 ## 11. 리포지토리와 쿼리
 
+### 11.1 api (JPA)
+
 - JPQL·네이티브 SQL 은 텍스트 블록 `"""` 으로 작성
 - N+1 은 fetch join, `@EntityGraph`, `@BatchSize` 로 해결. 페이징 + fetch join 에는 `countQuery` 를 함께 작성
 - 벌크 수정·삭제는 `@Modifying` + `WHERE … IN :ids`
-- 집계·대량 처리 SQL 은 `{Domain}Sql` 상수 클래스에 모은다
 
-```java
-public final class CollectSql {
+### 11.2 batch (MyBatis)
 
-    private CollectSql() {
-    }
+**[변경]** batch 의 SQL 은 MyBatis XML 매퍼에 둔다 (SDD-003 D16). 자바 코드에 SQL 문자열을 두지 않는다.
 
-    public static final String DELETE_TRADE_UNIT = """
-            DELETE FROM core.trade
-            WHERE house_type = ? AND sgg_cd = ? AND deal_date >= ? AND deal_date < ?
-            """;
-}
+- 인터페이스는 `{도메인}.mapper.{Domain}Mapper` + `@Mapper`, XML 은 `resources/mapper/{도메인}/{Domain}Mapper.xml` (namespace = 인터페이스 FQCN). 서비스가 매퍼를 직접 호출한다
+- 파라미터는 전부 `@Param` 으로 이름을 붙인다
+- 값은 `#{}` 로 바인딩한다. `${}` 는 **enum 상수처럼 코드가 정한 식별자(테이블·컬럼명)** 에만 쓴다. 사용자 입력은 절대 `${}` 에 넣지 않는다
+- 결과는 record + `<resultMap><constructor>`. PostgreSQL 배열·`YearMonth` 는 `typeHandler` 를 **명시**한다 (전역 등록하지 않는다: `List` 전체에 걸리면 다른 매핑이 조용히 바뀐다)
+- `INSERT/UPDATE … RETURNING` 은 `<select flushCache="true">` 로 쓴다. 세션 캐시에 걸려 같은 트랜잭션에서 실행이 건너뛰어지지 않게 한다
+- `<`, `>`, `&&` 가 들어가면 `<![CDATA[ … ]]>` 로 감싼다
+- 대량 INSERT 는 `<foreach>` **다중 VALUES 한 문장** (페이지 1,000행). 행 수 × 컬럼 수가 PostgreSQL 바인드 파라미터 한도(65,535) 안인지 확인한다. 빈 목록이면 호출하지 않는다
+- 트랜잭션 경계는 서비스(`@Transactional`, `TransactionTemplate`)가 정한다. Spring Batch 메타 테이블은 Spring Batch 가 직접 다룬다
+
+```xml
+<insert id="insertRawItems">
+    INSERT INTO ${type.rawTable} (
+           collect_job_id
+         , item_no
+         <foreach collection="type.columns" item="column">
+         , ${column}
+         </foreach>
+    ) VALUES
+    <foreach collection="rows" item="row" index="index" separator=",">
+    (
+           #{collectJobId}
+         , #{startItemNo} + #{index}
+         <foreach collection="row" item="value">
+         , #{value, jdbcType=VARCHAR}
+         </foreach>
+    )
+    </foreach>
+</insert>
 ```
 
 ## 12. 공공데이터 수집 (collect)
@@ -274,8 +303,8 @@ CampingOn 의 `public_data` 수집 구조를 Spring Batch 로 옮긴다.
 |---|---|
 | `@Scheduled` + `while` 반복 | Spring Batch Job / Step (스케줄은 Job 실행만 담당) |
 | `RestTemplate` | `RestClient` (Boot 4 권장) |
-| `Connection` 을 직접 열고 `addBatch` | `JdbcTemplate.batchUpdate` / `JdbcBatchItemWriter` (트랜잭션은 Spring 이 관리) |
-| SQL 상수를 문자열 `+` 로 연결 | 텍스트 블록 상수 (`CollectSql`) |
+| `Connection` 을 직접 열고 `addBatch` | MyBatis `<foreach>` 다중 VALUES INSERT (트랜잭션은 Spring 이 관리) |
+| SQL 상수를 문자열 `+` 로 연결 | MyBatis XML 매퍼 (`CollectMapper.xml`, §11.2) |
 
 - raw 적재 → core 반영의 SQL 규칙은 [SDD-002](../sdd/002-housing-type-expansion.md) §6 (단위 `(house_type, 구, 월)` 교체), 수집 흐름은 [SDD-003](../sdd/003-collect-pipeline.md) 을 따른다
 - API 대량 호출 전에는 일일 트래픽(API 당 10,000건)을 계산한다
@@ -322,12 +351,51 @@ class TradeServiceTest {
 - `@DisplayName("{기능} : 성공|실패")` 한글로
 - `// given // when // then` 구역을 나눈다
 - **SQL 변환·배치는 실제 PostgreSQL 로 통합 테스트**한다 (raw → core 건수와 값 검증). Testcontainers 는 쓰지 않는다: batch 테스트는 `IntegrationTestSupport` 를 상속하고, 로컬 적재 데이터와 섞이지 않게 테스트 전용 DB `ziplog_batch_test` 를 자동으로 만들어 쓴다 (`TEST_DB_URL` 로 바꿀 수 있음)
+- MyBatis 매퍼는 따로 mock 하지 않고 통합 테스트로 SQL 까지 검증한다. 테스트의 검증용 조회는 `JdbcTemplate` 을 써도 된다
 - 외부 API 는 실제로 부르지 않는다: 클라이언트는 `MockRestServiceServer`, Job 은 `@MockitoBean` 클라이언트 + `src/test/resources/molit` 응답 픽스처
 
 ## 15. 주석과 포맷
 
 - 주석은 한글. 클래스 역할은 Javadoc `/** */`, 메서드·코드 블록은 `//`, 필드는 옆에 짧은 설명
 - 들여쓰기 4칸, 연속 줄은 8칸. 줄 길이 120자 이내
+- **[추가]** 목록이 여러 줄이면 **한 줄에 하나씩, 콤마를 앞에** 둔다 (leading comma). 콤마 뒤 항목이 첫 항목과 같은 열에 오도록 맞춘다. 한 줄에 들어가는 짧은 목록은 그대로 둔다
+  - MyBatis 매퍼 인터페이스: 파라미터가 2개 이상이면 적용 (`CollectMapper`)
+  - SQL: SELECT 컬럼, INSERT 컬럼·VALUES, UPDATE SET 이 2개 이상이면 적용
+- **[추가]** SQL 은 **키워드를 오른쪽 정렬**해 본문이 같은 열(`SELECT `·`UPDATE ` 다음, 7번째 칸)에서 시작하게 쓴다
+  - `FROM`·`WHERE`·`SET`·`AND`·`OR` 은 앞을 띄워 끝을 맞추고, `GROUP BY`·`ORDER BY` 는 한 칸, `LIMIT` 은 한 칸 띄운다
+  - 콤마는 본문 열 두 칸 앞 (`     , 항목`). INSERT 의 컬럼·VALUES 목록도 같은 열에 맞추고 괄호는 `INSERT …(` / `) VALUES (` / `)` 로 닫는다
+  - 서브쿼리는 여는 괄호 다음 줄에서 본문 열에 맞춰 같은 규칙으로 쓴다. `RETURNING` 처럼 6자보다 긴 키워드는 문장 첫 열에 둔다
+  - 한 줄짜리 함수 호출(`SELECT pg_advisory_xact_lock(…)`)은 그대로 둔다
+
+```java
+long insertRequest(@Param("source") String source
+                 , @Param("types") List<MolitApiType> types
+                 , @Param("unitCount") int unitCount);
+```
+
+```sql
+SELECT collect_request_id
+     , source
+     , status
+  FROM raw.collect_request
+ WHERE status IN ('PENDING', 'RUNNING')
+   AND collect_request_id = #{requestId}
+ ORDER BY requested_at
+
+UPDATE raw.collect_job
+   SET status = #{status}
+     , finished_at = now()
+ WHERE collect_job_id = #{collectJobId}
+
+INSERT INTO raw.collect_job (
+       api_type
+     , lawd_cd
+) VALUES (
+       #{unit.apiType}
+     , #{unit.lawdCd}
+)
+RETURNING collect_job_id
+```
 - import 정리와 포맷은 IntelliJ 기본 설정을 따른다
 - 사용하지 않는 import, 주석 처리된 코드, 디버깅용 `System.out` 은 커밋하지 않는다
 - 해야 할 일은 `// TODO: 내용` 으로 남긴다

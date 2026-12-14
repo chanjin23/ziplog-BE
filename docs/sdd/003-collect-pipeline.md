@@ -2,10 +2,10 @@
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **1단계(수집) 구현 완료** (V21, 2026-12-11). 36개월 백필은 실행 전 확인 대기. 2단계(정제)는 §10 에 자리만 둔다 |
+| 상태 | **1단계(수집) 구현 완료** (V21, 2026-12-11). SQL 을 MyBatis 로 전환 (D16, 2026-12-14). 36개월 백필은 실행 전 확인 대기. 2단계(정제)는 §10 에 자리만 둔다 |
 | 작성일 | 2026-12-11 |
 | 범위 | 국토교통부 실거래 API 6종 → `raw` 적재. 재수집 요청 테이블, 폴링, 정기 수집, 수동 요청, 실패·한도 처리, 초기 백필 |
-| 스택 | Spring Batch 6 (`ziplog-batch`), `RestClient`, `JdbcTemplate`, PostgreSQL 17, Flyway |
+| 스택 | Spring Batch 6 (`ziplog-batch`), `RestClient`, MyBatis 3.5 (`mybatis-spring-boot-starter` 4.1, XML 매퍼), PostgreSQL 17, Flyway |
 | 상위 결정 | TRD A4~A6·A10·A11, SDD-001 D4·§5.2·§7, SDD-002 D1·D2·§6, `docs/API.md` §6 |
 | 선행 | SDD-002 마이그레이션 V14~V20 (빌라·오피스텔 raw, `api_type` 6종) |
 
@@ -50,7 +50,7 @@ sequenceDiagram
             JOB->>DB: INSERT collect_job (RUNNING)
             loop 페이지 1..N
                 JOB->>API: GET (재시도 최대 3회)
-                JOB->>DB: raw batchUpdate (페이지 1,000행)
+                JOB->>DB: raw 다중 VALUES INSERT (페이지 1,000행)
             end
             JOB->>DB: UPDATE collect_job SUCCESS / FAILED
         end
@@ -69,7 +69,7 @@ sequenceDiagram
 |---|---|---|
 | D1 | SDD-003 은 단계로 나눈다. 이번에는 **1단계 수집(API → raw)** 만 확정하고, 2단계 정제(raw → core)는 §10 에 자리만 둔다 | 수집부터 구현한다. 수집만 돌면 `collect_job.core_applied_at` 은 NULL 로 쌓이고, 2단계가 이를 처리한다 |
 | D2 | 요청 테이블은 **`raw.collect_request`**. `data_types`·`sgg_cds` 는 `VARCHAR[]` 이고, "구 전체" 요청은 등록할 때 **실제 구 목록으로 펼쳐** 저장한다. `unit_count` 를 저장하고, `raw.collect_job.collect_request_id` 로 단위 결과와 잇는다 | `collect_job` 옆에 둔다. 단위를 행으로 펼치면 백필 요청 하나에 수천 행이 생긴다. 등록 시점에 범위를 고정해야 나중에 `region` 이 바뀌어도 요청 내용이 같다 |
-| D3 | **요청 1건 = JobExecution 1개.** `collectJob`(JobParameters `requestId`) 의 Step 하나에서 **Tasklet** 이 단위를 순서대로 처리한다 | 실패·재시작 경계가 단위(한 번에 다 받아야 유효한 스냅샷)라 chunk 의 chunk 단위 커밋·재시작·항목 skip 을 쓸 곳이 없다. 페이지가 이미 1,000행이라 페이지마다 `batchUpdate` 가 곧 chunk 다. 단위별 JobExecution 은 백필에서 메타 테이블만 키운다 |
+| D3 | **요청 1건 = JobExecution 1개.** `collectJob`(JobParameters `requestId`) 의 Step 하나에서 **Tasklet** 이 단위를 순서대로 처리한다 | 실패·재시작 경계가 단위(한 번에 다 받아야 유효한 스냅샷)라 chunk 의 chunk 단위 커밋·재시작·항목 skip 을 쓸 곳이 없다. 페이지가 이미 1,000행이라 페이지마다 INSERT 한 번이 곧 chunk 다. 단위별 JobExecution 은 백필에서 메타 테이블만 키운다 |
 | D4 | Tasklet 은 `execute()` 한 번에 **단위 하나**를 처리하고 `CONTINUABLE` 을 돌려준다. `collect_job` 상태 변경과 페이지 적재는 각각 **별도 트랜잭션**으로 바로 커밋한다 | 단위 전체를 Step 트랜잭션 하나로 묶으면 실패 시 FAILED 기록까지 롤백되고 RUNNING 이 밖에서 안 보인다 |
 | D5 | 정기 수집: **매일 04:00 KST 최근 3개월**(이번 달 포함), **매월 1일에는 최근 12개월**(3개월 요청을 대신함). 6종 전부, `collect_enabled` 구 전부. cron·개월 수는 설정값. **정기 요청에는 단위 한도(§5.1)를 적용하지 않는다** (구현 시 확정: 매월 1일 요청은 6종 × 25개 구 × 12개월 = 1,800단위로 한도 1,000 을 넘는다. API 당 300단위라 일일 한도에는 여유) | 신고 지연(30일)과 사후 해제를 반영한다 (SDD-001 §6). 하루 450단위, API 당 약 100~150회 호출로 한도(10,000)에 여유가 있다 |
 | D6 | 정기 요청이 PENDING/RUNNING 요청과 **같은 단위를 하나라도** 포함하면 그날 정기 요청은 **건너뛰고 warn 로그**만 남긴다 | 같은 단위를 두 번 호출하지 않는다. 다음 날 정기 수집이 다시 덮는다. 겹치는 단위만 빼면 요청이 직사각형 범위(D2)로 표현되지 않는다 |
@@ -82,6 +82,7 @@ sequenceDiagram
 | D13 | 테스트는 **실제 응답 XML 픽스처 + `MockRestServiceServer` + 실제 PostgreSQL**. CI 에서 실제 API 는 부르지 않는다 | CI 에 인증키가 없다. 상태 전이·SQL 은 실제 DB 로 검증한다 (컨벤션 §14) |
 | D14 | `spring-boot-starter-batch` → **`spring-boot-starter-batch-jdbc`** 로 바꿔 JobRepository 를 DB(V2 메타 테이블)에 둔다. actuator + webmvc 를 넣고 `web-application-type: none` 을 해제한다. **포트는 `server.port: 8081` 하나** (구현 시 변경: management 포트만 따로 열면 앱 포트가 기본 8080 으로 같이 열려 api 와 겹친다) | SDD-006 O1·O2 해소. Boot 4 의 `starter-batch` 에는 JDBC JobRepository 자동 구성이 없다 |
 | D15 | 스케줄러 스레드 풀은 **2개**. 폴링이 긴 백필을 실행하는 동안에도 04:00 정기 요청 등록이 막히지 않는다. 시간대는 **Asia/Seoul** | 기본 풀(1개)이면 폴링 스레드가 Job 을 끝낼 때까지 cron 이 밀린다 |
+| D16 | batch SQL 은 **MyBatis XML 매퍼**로 쓴다 (2026-12-14, `JdbcTemplate` + `CollectSql` 에서 전환). `CollectMapper`(`@Mapper`) + `resources/mapper/collect/CollectMapper.xml`, **서비스가 매퍼를 직접 호출**한다(리포지토리 계층 없음). raw 적재는 `<foreach>` **다중 VALUES 한 문장**(페이지 1,000행), 테이블·컬럼은 `MolitApiType` 값으로 `${}` 치환. `VARCHAR[]`·`yyyyMM` 은 TypeHandler(`MolitApiTypeListTypeHandler`, `StringListTypeHandler`, `YearMonthTypeHandler`)를 매퍼에 명시. `… RETURNING` 은 `<select flushCache="true">` | SQL 을 자바 문자열 상수에서 분리하고, 종류별 raw 컬럼 같은 동적 SQL·결과 매핑을 XML 에 선언한다. 다중 VALUES 는 1,000행 × 최대 27개(APT_RENT 25필드 + 2) = 27,000 파라미터로 PostgreSQL 한도(65,535) 안이다. `num-of-rows` 를 약 2,400 넘게 올리면 한도를 넘으므로 그때는 나눠 넣는다. 메타 테이블(`batch_*`)은 Spring Batch 가 그대로 다룬다 |
 
 ---
 
@@ -150,7 +151,7 @@ SDD-002 의 V14~V20 다음 번호다.
 
 1. `collect_job` INSERT (`RUNNING`, `collect_request_id`) → 커밋
 2. 1페이지 호출 → `resultCode`, `totalCount` 확인 → 페이지 수 = `ceil(totalCount / 1000)`
-3. 페이지마다 파싱 → `item_no = (pageNo-1) × 1000 + 페이지 내 순번` → raw `batchUpdate` → 커밋
+3. 페이지마다 파싱 → `item_no = (pageNo-1) × 1000 + 페이지 내 순번` → raw 다중 VALUES INSERT (D16) → 커밋
 4. `loaded_count == total_count` 면 `SUCCESS`, 아니면 `FAILED`. `page_count`, `result_code/msg`, `finished_at` 기록
 5. info 로그: `[{api_type} {lawd_cd} {deal_ymd}] 총 {}건 중 {}건 적재 ({}페이지)`
 6. 단위가 남았으면 `CONTINUABLE`, 없으면 `FINISHED`
@@ -187,7 +188,7 @@ SDD-002 의 V14~V20 다음 번호다.
 | `fields` | `sggCd→sgg_cd, umdNm→umd_nm, mhouseNm→mhouse_nm, …` (SDD-002 §5.2 순서) |
 | `startYm` | 제공 시작월 (아파트 매매 `200601`, 전월세 `201101`, 빌라·오피스텔은 O2 측정 후) |
 
-INSERT SQL 은 `fields` 로 만들고 `CollectSql` 에 템플릿만 둔다.
+INSERT 는 `CollectMapper.xml` 의 `insertRawItems` 가 `rawTable`·`columns` 로 만든다 (D16).
 
 ---
 
@@ -246,6 +247,15 @@ ziplog:
       read: 30s
 ```
 
+```yaml
+# MyBatis (D16)
+mybatis:
+  mapper-locations: classpath:mapper/**/*.xml
+  type-aliases-package: com.ziplog.batch.collect.dto,com.ziplog.batch.collect.mapper,com.ziplog.batch.common.mybatis
+  configuration:
+    map-underscore-to-camel-case: true
+```
+
 인증키는 루트 `.env` 에서 읽는다 (TRD A13).
 
 ---
@@ -264,14 +274,14 @@ ziplog:
 | `CollectRequestCommand` | `ApplicationRunner`. `--collect.request` 등록 모드 (D7) |
 | `CollectJobConfig` | `collectJob`, `collectStep` |
 | `CollectUnitTasklet` | 단위 하나 수집 (§5.3) |
-| `CollectRepository` | `JdbcTemplate`: 요청·`collect_job` 상태, raw `batchUpdate` |
-| `CollectSql` | SQL 텍스트 블록 상수 |
+| `CollectMapper` | MyBatis `@Mapper`: 요청·`collect_job` 상태, raw 다중 VALUES INSERT. SQL 은 `resources/mapper/collect/CollectMapper.xml` (D16) |
+| `MolitApiTypeListTypeHandler`, `StringListTypeHandler`, `YearMonthTypeHandler` | `data_types`·`sgg_cds` 배열, `from_ym`·`to_ym` (`yyyyMM`) 변환 |
 | `CollectStartupRecovery` | 기동 시 RUNNING 정리 (D10). `SmartInitializingSingleton` 이라 Flyway 적용 뒤, 스케줄러 시작 전에 돈다 |
 | `CollectUnitService` | 단위 하나 수집 (§5.3). `collect_job` 상태·페이지 적재를 `REQUIRES_NEW` 로 바로 커밋 (D4) |
 | `CollectJobListener` | Job 시작 시 `batch_job_execution_id` 기록, 종료 시 요청 DONE / FAILED (§5.4) |
 | `MolitPage`, `CollectProperties` | 응답 한 페이지 / `ziplog.collect` 설정 |
 
-구현 패키지: `collect.{client, command, dto, job, repository, scheduler, service}`, `common.{config, exception}`. 폴링·정기 수집·기동 정리는 `ziplog.collect.worker-enabled=true`(상주 모드)에서만 켜진다. 수동 등록 모드는 이 값을 false 로 바꾸므로 **돌고 있는 상주 batch 의 RUNNING 요청을 건드리지 않는다**.
+구현 패키지: `collect.{client, command, dto, job, mapper, scheduler, service}`, `common.{config, exception, mybatis}`. 폴링·정기 수집·기동 정리는 `ziplog.collect.worker-enabled=true`(상주 모드)에서만 켜진다. 수동 등록 모드는 이 값을 false 로 바꾸므로 **돌고 있는 상주 batch 의 RUNNING 요청을 건드리지 않는다**.
 
 로깅 AOP 는 batch 에 두지 않는다 (TRD A12). 단위마다 건수 로그만 남긴다.
 
@@ -282,7 +292,7 @@ ziplog:
 이번에 정하지 않는다. 설계할 때 다룰 것:
 
 - 실행 시점: 수집 Job 의 다음 Step 으로 붙일지, `core_applied_at IS NULL` 인 job 을 따로 폴링할지
-- 처리 방식: 행 단위 변환 + 실패 행 skip 이 필요하면 **chunk**(`JdbcCursorItemReader` → Processor → `JdbcBatchItemWriter`)를 먼저 검토한다. `INSERT … SELECT` 한 번으로 되면 Tasklet
+- 처리 방식: 행 단위 변환 + 실패 행 skip 이 필요하면 **chunk**(`MyBatisCursorItemReader` → Processor → `MyBatisBatchItemWriter`, D16)를 먼저 검토한다. `INSERT … SELECT` 한 번으로 되면 Tasklet
 - SDD-002 §6 의 교체 단위 `(house_type, sgg_cd, 월)` 와 건물 자연키 upsert
 - raw 보존 정책 실행 (SDD-001 §7: 최신 SUCCESS 외 30일 후 삭제)
 - 화면 기준일(`/api/meta` 의 `dataDate`) 정의 → SDD-004 와 함께
@@ -295,6 +305,7 @@ ziplog:
 - [x] 빈 DB 에서 V1~V21 적용, `collectJob` 실행 시 Spring Batch 메타 테이블(V2)에 실행이 기록된다 (SDD-006 O1, SDD-001 §10 미체크 항목 해소) — 테스트 DB·로컬 DB 모두 `batch_job_execution` COMPLETED 확인
 - [x] `:ziplog-batch:bootRun` 이 상주하고 `GET localhost:8081/actuator/health` 가 `UP`
 - [x] 로컬 실측: 강남구 2024-10 6종 요청 → `collect_job` 6행 SUCCESS, `loaded_count = total_count`, 신규 4종 건수가 SDD-002 §2.1 실측(44 / 581 / 86 / 289)과 같다 (§11.1)
+- [x] MyBatis 전환 (D16, 2026-12-14): batch 테스트 30개 통과. 로컬 실측 `--collect.request=APT_TRADE:11680:2024-10:2024-10` → 요청 DONE, `collect_job` SUCCESS 305/305건, `item_no` 1~305, 배열·`from_ym` 저장값 확인
 - [ ] 백필 36개월: 실행 전 확인받고 실행, 종류별 단위 수·호출 수·소요 시간·FAILED 단위를 이 문서에 기록
 - [ ] 정기 수집이 04:00 에 요청을 만들고 처리된다 (cron 을 앞당겨 로컬 확인) — **미검증**. 등록 규칙(1일 12개월·그 외 3개월·겹침 건너뛰기)은 통합 테스트로만 확인. 실제로 돌리면 약 450단위를 호출하므로 백필과 함께 확인받고 실행
 
@@ -326,6 +337,7 @@ ziplog:
 | `docs/API.md` API-O13, §6.1 | 요청 테이블 = `raw.collect_request` (§4), `requestId = collect_request_id` | 이 문서와 함께 |
 | `CLAUDE.md`, `README.md` | batch 가 상주 프로세스로 바뀜, 수동 요청 명령, actuator 포트 | 반영 (구현 시) |
 | `docs/erd` | 재생성 (`raw.collect_request`) | 반영 (구현 시) |
+| `CLAUDE.md`, `README.md`, TRD A7·A8, 컨벤션 §1·§2·§11·§12·§14 | batch SQL 을 MyBatis 로 (D16) | 반영 (2026-12-14) |
 
 ---
 

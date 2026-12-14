@@ -1,9 +1,11 @@
 package com.ziplog.batch.collect.service;
 
 import com.ziplog.batch.collect.client.MolitApiType;
+import com.ziplog.batch.collect.dto.CollectAvgPages;
+import com.ziplog.batch.collect.dto.CollectJobStatusCount;
 import com.ziplog.batch.collect.dto.CollectRequest;
 import com.ziplog.batch.collect.dto.CollectRequestCreateRequestDto;
-import com.ziplog.batch.collect.repository.CollectRepository;
+import com.ziplog.batch.collect.mapper.CollectMapper;
 import com.ziplog.batch.common.config.CollectProperties;
 import com.ziplog.batch.common.exception.ErrorCode;
 import com.ziplog.batch.common.exception.GlobalException;
@@ -16,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -34,7 +37,7 @@ public class CollectRequestService {
 
     private static final DateTimeFormatter YYYYMM = DateTimeFormatter.ofPattern("yyyyMM");
 
-    private final CollectRepository collectRepository;
+    private final CollectMapper collectMapper;
     private final CollectProperties properties;
 
     /**
@@ -54,8 +57,8 @@ public class CollectRequestService {
                     "단위 " + unitCount + "개 > 한도 " + properties.maxUnitsPerRequest() + "개");
         }
 
-        collectRepository.lockRequestRegister();
-        if (collectRepository.countOverlappedRequests(types, sggCds, dto.fromYm(), dto.toYm()) > 0) {
+        collectMapper.lockRequestRegister();
+        if (collectMapper.countOverlappedRequests(types, sggCds, dto.fromYm(), dto.toYm()) > 0) {
             if (scheduled) {
                 log.warn("정기 수집 건너뜀: 진행 중 요청과 범위가 겹침 ({}~{})", dto.fromYm(), dto.toYm());
                 return Optional.empty();
@@ -63,11 +66,11 @@ public class CollectRequestService {
             throw new GlobalException(ErrorCode.COLLECT_REQUEST_OVERLAPPED);
         }
 
-        long requestId = collectRepository.insertRequest(dto.source(), types, sggCds, dto.fromYm(), dto.toYm(),
+        long requestId = collectMapper.insertRequest(dto.source(), types, sggCds, dto.fromYm(), dto.toYm(),
                 dto.reason(), unitCount);
         log.info("수집 요청 등록: requestId={}, source={}, 종류={}, 구 {}개, {}~{}, 단위 {}개", requestId, dto.source(),
                 types, sggCds.size(), dto.fromYm(), dto.toYm(), unitCount);
-        return collectRepository.findRequest(requestId);
+        return collectMapper.findRequest(requestId);
     }
 
     /**
@@ -85,18 +88,18 @@ public class CollectRequestService {
 
     @Transactional
     public Optional<Long> claimNext() {
-        return collectRepository.claimNextRequest();
+        return collectMapper.claimNextRequest();
     }
 
     @Transactional(readOnly = true)
     public CollectRequest getRequest(long requestId) {
-        return collectRepository.findRequest(requestId)
+        return collectMapper.findRequest(requestId)
                 .orElseThrow(() -> new GlobalException(ErrorCode.COLLECT_REQUEST_NOT_FOUND, "requestId=" + requestId));
     }
 
     @Transactional
     public void markExecution(long requestId, long jobExecutionId) {
-        collectRepository.updateRequestExecution(requestId, jobExecutionId);
+        collectMapper.updateRequestExecution(requestId, jobExecutionId);
     }
 
     /**
@@ -105,7 +108,8 @@ public class CollectRequestService {
     @Transactional
     public String finish(long requestId, String jobFailureMessage) {
         CollectRequest request = getRequest(requestId);
-        Map<String, Long> counts = collectRepository.countJobsByStatus(requestId);
+        Map<String, Long> counts = collectMapper.countJobsByStatus(requestId).stream()
+                .collect(Collectors.toMap(CollectJobStatusCount::status, CollectJobStatusCount::count));
         long success = counts.getOrDefault("SUCCESS", 0L);
         long failed = counts.getOrDefault("FAILED", 0L);
 
@@ -116,7 +120,7 @@ public class CollectRequestService {
             errorMessage = "실패 단위 " + failed + "개, 성공 " + success + "/" + request.unitCount();
         }
         String status = errorMessage == null ? "DONE" : "FAILED";
-        collectRepository.finishRequest(requestId, status, errorMessage);
+        collectMapper.finishRequest(requestId, status, errorMessage);
         log.info("수집 요청 종료: requestId={}, status={}, 성공 {}/{}, 실패 {}", requestId, status, success,
                 request.unitCount(), failed);
         return status;
@@ -124,7 +128,7 @@ public class CollectRequestService {
 
     @Transactional
     public void fail(long requestId, String errorMessage) {
-        collectRepository.finishRequest(requestId, "FAILED", errorMessage);
+        collectMapper.finishRequest(requestId, "FAILED", errorMessage);
     }
 
     /**
@@ -132,8 +136,8 @@ public class CollectRequestService {
      */
     @Transactional
     public void failRunning(String errorMessage) {
-        int jobs = collectRepository.failRunningJobs(errorMessage);
-        int requests = collectRepository.failRunningRequests(errorMessage);
+        int jobs = collectMapper.failRunningJobs(errorMessage);
+        int requests = collectMapper.failRunningRequests(errorMessage);
         if (jobs + requests > 0) {
             log.warn("재기동 정리: RUNNING 요청 {}건, 수집 job {}건을 FAILED 로 바꿈", requests, jobs);
         }
@@ -144,7 +148,8 @@ public class CollectRequestService {
      */
     @Transactional(readOnly = true)
     public long estimateCalls(CollectRequest request) {
-        Map<MolitApiType, Double> avgPages = collectRepository.findAvgPagesByType();
+        Map<MolitApiType, Double> avgPages = collectMapper.findAvgPagesByType().stream()
+                .collect(Collectors.toMap(CollectAvgPages::apiType, CollectAvgPages::avgPages));
         int perType = request.unitCount() / request.dataTypes().size();
         return Math.round(request.dataTypes().stream()
                 .mapToDouble(type -> perType * avgPages.getOrDefault(type, 1.0))
@@ -164,10 +169,10 @@ public class CollectRequestService {
 
     private List<String> resolveSggCds(List<String> sggCds) {
         if (sggCds == null || sggCds.isEmpty()) {
-            return collectRepository.findEnabledSggCds();
+            return collectMapper.findEnabledSggCds();
         }
         List<String> requested = sggCds.stream().map(String::trim).distinct().sorted().toList();
-        if (!new HashSet<>(collectRepository.findAllSggCds()).containsAll(requested)) {
+        if (!new HashSet<>(collectMapper.findAllSggCds()).containsAll(requested)) {
             throw new GlobalException(ErrorCode.INVALID_PARAMETER, "core.region 에 없는 구 " + requested);
         }
         return requested;

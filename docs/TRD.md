@@ -5,7 +5,7 @@
 | 상태 | Draft (아키텍처 결정 절만 작성) |
 | 작성일 | 2026-11-29 |
 | 범위 | 서버(API·배치) 모듈 구성, 실행 단위, 앱 간 연동 방식 |
-| 스택 | BE: Spring Boot 4.2 / Batch: Spring Batch / FE: React + Tailwind CSS / DB: PostgreSQL 17 + Flyway |
+| 스택 | BE: Spring Boot 4.2 / Batch: Spring Batch + MyBatis / FE: React + Tailwind CSS / DB: PostgreSQL 17 + Flyway |
 | 관련 문서 | DB 설계 `docs/sdd/001-db-modeling.md`, ERD `docs/erd/README.md`, 코딩 컨벤션 `docs/conventions/coding-style.md` |
 
 ---
@@ -22,7 +22,7 @@ ziplog-FE/                  React + Tailwind CSS (별도 레포)
 ziplog-BE/                  이 레포 (Gradle 멀티모듈)
 ├── ziplog-db               Flyway 마이그레이션 SQL 만 (실행 코드 없음)
 ├── ziplog-api              실행 앱: Web MVC + JPA. 조회 API
-└── ziplog-batch            실행 앱: Spring Batch 상주 프로세스. 수집·정제·집계
+└── ziplog-batch            실행 앱: Spring Batch 상주 프로세스 + MyBatis. 수집·정제·집계
 ```
 
 ```mermaid
@@ -50,8 +50,8 @@ flowchart LR
 | A4 | `raw`·`core`·`mart` 에 쓰는 주체는 **batch 하나**. API 가 쓰는 곳은 **재수집 요청 테이블 하나**뿐이다 | 쓰기 주체를 하나로 두어 두 앱 사이의 로직 의존을 없앤다 |
 | A5 | 수동 재수집은 **요청 테이블 + batch 폴링**으로 처리한다. API 가 셸·프로세스를 직접 실행하지 않는다 | §1.4 비교 참고. 프로세스 경계 유지, 상태 추적, 중복 방지, 재기동 후 처리 |
 | A6 | 요청 상태는 `PENDING → RUNNING → DONE / FAILED`. 폴링은 **1분 주기**, 가져올 때 `SELECT … FOR UPDATE SKIP LOCKED` | 수집은 수 분 단위라 1분 지연은 무의미하다. batch 가 여러 대가 되어도 같은 요청을 중복으로 가져가지 않는다 |
-| A7 | 모듈은 **`ziplog-db` / `ziplog-api` / `ziplog-batch`** 세 개. `common` 모듈은 **미리 만들지 않는다** | batch 는 SQL(`JdbcTemplate`)로 쓰고 API 는 JPA 로 읽어 공유할 엔티티가 거의 없다. 미리 만든 공통 모듈은 두 앱을 다시 묶는다. 실제 중복이 생기면 그때 추출한다 |
-| A8 | JPA 엔티티는 **`ziplog-api` 에만** 둔다 | batch 는 대량 쓰기라 SQL·`JdbcTemplate.batchUpdate` 를 쓴다 (컨벤션 문서와 동일) |
+| A7 | 모듈은 **`ziplog-db` / `ziplog-api` / `ziplog-batch`** 세 개. `common` 모듈은 **미리 만들지 않는다** | batch 는 SQL(MyBatis XML 매퍼)로 쓰고 API 는 JPA 로 읽어 공유할 엔티티가 거의 없다. 미리 만든 공통 모듈은 두 앱을 다시 묶는다. 실제 중복이 생기면 그때 추출한다 |
+| A8 | JPA 엔티티는 **`ziplog-api` 에만** 둔다 | batch 는 대량 쓰기라 SQL 을 직접 쓴다. **MyBatis XML 매퍼**, raw 적재는 `<foreach>` 다중 VALUES (SDD-003 D16, 컨벤션 §11) |
 | A9 | 마이그레이션 SQL 은 `ziplog-db` 에 두고 두 앱이 클래스패스로 포함한다. **`migrate` 실행은 batch 만** 한다. API 는 `spring.flyway.enabled=false` + JPA `ddl-auto: validate`. 단 api **테스트 설정에서만** migrate 를 켜서 빈 DB(CI)에서도 api 테스트가 단독으로 돈다 | 데이터의 주인이 batch 이고 Spring Batch 메타 테이블(SDD D11)도 batch 만 쓴다. 실행 주체가 하나여야 기동 순서가 명확하다 |
 | A10 | batch 는 **상주 프로세스**. `@Scheduled` 두 개를 둔다: ① 정기 수집 — 요청 테이블에 시스템 요청 INSERT 만 한다 ② 폴링 — 1분마다 PENDING 요청을 꺼내 Job 을 실행한다 | 수동·정기 수집의 **실행 경로가 하나**로 합쳐져 이력·중복 방지가 같은 방식으로 된다. 배치 인스턴스가 1대인 동안 외부 cron·Quartz·ShedLock 은 쓰지 않는다 |
 | A11 | batch 는 비즈니스 API 없이 **actuator(health, metrics)만** 연다. 외부 포트는 노출하지 않는다 | 상주 프로세스 생존 확인이 필요하다. compose `depends_on: condition: service_healthy` 로 "batch migrate 완료 → API 기동" 순서를 보장한다 |

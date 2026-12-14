@@ -7,7 +7,7 @@
 
 ## 기술 스택
 
-- Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch, Validation)
+- Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch, Validation), MyBatis 3.5 (batch SQL)
 - PostgreSQL 17 (Docker), Flyway
 
 ## 사전 준비
@@ -149,7 +149,7 @@ ziplog-BE
 │   └── src/main/resources/db/migration/V1__ ~ V21__*.sql
 ├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함
 │   └── src/main/java/com/ziplog/api
-└── ziplog-batch                         # 실행 앱: 수집·정제·집계 (Spring Batch), migrate 실행
+└── ziplog-batch                         # 실행 앱: 수집·정제·집계 (Spring Batch + MyBatis), migrate 실행
     └── src/main/java/com/ziplog/batch
 ```
 
