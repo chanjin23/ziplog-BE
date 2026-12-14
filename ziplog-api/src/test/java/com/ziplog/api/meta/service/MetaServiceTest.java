@@ -1,6 +1,7 @@
 package com.ziplog.api.meta.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
 import static org.springframework.test.context.jdbc.Sql.ExecutionPhase.AFTER_TEST_METHOD;
 
 import com.ziplog.api.common.code.SizeBand;
@@ -34,6 +35,11 @@ class MetaServiceTest extends IntegrationTestSupport {
         assertThat(meta.getPeriodEndYm()).isEqualTo(YearMonth.of(2026, 11));
         assertThat(meta.getTrendMonths()).isEqualTo(24);
         assertThat(meta.getHouseTypes()).extracting("code").containsExactly("apt", "villa", "officetel");
+        assertThat(meta.getContractTypes()).extracting("code", "label")
+                .containsExactly(tuple("new", "신규"), tuple("renewal", "갱신"));
+        assertThat(meta.getJeonseRatioLevels()).extracting("code").containsExactly("normal", "caution", "high");
+        assertThat(meta.getRatioBases()).extracting("code", "label")
+                .containsExactly(tuple("building", "건물 기준"), tuple("dong", "동 평균 기준"));
         assertThat(meta.getSizeBands()).extracting("code")
                 .containsExactly(SizeBand.R1, SizeBand.R15, SizeBand.R2, SizeBand.R3);
         assertThat(meta.getMinSample()).isEqualTo(5);

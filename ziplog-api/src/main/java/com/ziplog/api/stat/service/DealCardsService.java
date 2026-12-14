@@ -4,6 +4,7 @@ import com.ziplog.api.common.code.DealType;
 import com.ziplog.api.common.code.DepositBand;
 import com.ziplog.api.common.config.SettingProperties;
 import com.ziplog.api.stat.dto.DealCards;
+import com.ziplog.api.stat.dto.DealStats;
 import com.ziplog.api.stat.dto.Period;
 import com.ziplog.api.stat.dto.SeoulStats;
 import com.ziplog.api.stat.dto.Stat;
@@ -25,14 +26,16 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 매매·전세·월세 중위값 조립 (SDD-004 §5.3·§5.4). SQL 은 단위(서울·구·동)별 메서드로 나누고, 구간 판정 결과(kind)를
+ * 매매·전세·월세 중위값 조립 (SDD-004 §5.3·§5.4). SQL 은 단위(서울·구·동·건물)별 메서드로 나누고, 구간 판정 결과(kind)를
  * Stat·TrendPoint·DealCards 로 바꾸는 일은 여기 한 곳에서 한다. kind = sale / jeonse / d1 / d2 / d3
  */
 @Service
@@ -102,6 +105,40 @@ public class DealCardsService {
                 filter.getTrendPeriod(), trendDep);
     }
 
+    // 건물 상세 카드 (4.9)
+    @Transactional(readOnly = true)
+    public DealCards getBuildingCards(Long buildingId, StatFilter filter, DepositBand trendDep) {
+        StatQuery query = toQuery(filter, filter.getPeriod());
+        StatQuery trendQuery = toQuery(filter, filter.getTrendPeriod());
+        return toDealCards(
+                tradeStatRepository.findBuildingStat(buildingId, query),
+                rentStatRepository.findBuildingStats(buildingId, query),
+                tradeStatRepository.findBuildingTrend(buildingId, trendQuery),
+                rentStatRepository.findBuildingTrend(buildingId, trendQuery),
+                filter.getTrendPeriod(), trendDep);
+    }
+
+    // 동 안 건물별 매매·전세·월세(dep 구간) 중위값 (4.8). 키는 buildingId, 기간 안 거래가 하나도 없는 건물은 맵에 없다
+    @Transactional(readOnly = true)
+    public Map<Long, DealStats> getStatsByBuilding(String bjdCd, StatFilter filter, DepositBand dep) {
+        StatQuery query = toQuery(filter, filter.getPeriod());
+        Map<String, Stat> sales = toGroupStats(tradeStatRepository.findStatsGroupByBuildingInDong(bjdCd, query), SALE);
+        List<GroupStatRow> rentRows = rentStatRepository.findStatsGroupByBuildingInDong(bjdCd, query);
+        Map<String, Stat> jeonses = toGroupStats(rentRows, JEONSE);
+        Map<String, Stat> wolses = toGroupStats(rentRows, dep.getCode());
+
+        Map<Long, DealStats> result = new HashMap<>();
+        Stream.of(sales.keySet(), jeonses.keySet(), wolses.keySet())
+                .flatMap(Set::stream)
+                .distinct()
+                .forEach(key -> result.put(Long.valueOf(key), DealStats.builder()
+                        .sale(sales.getOrDefault(key, emptyStat()))
+                        .jeonse(jeonses.getOrDefault(key, emptyStat()))
+                        .wolse(new WolseBandStat(dep, wolses.getOrDefault(key, emptyStat())))
+                        .build()));
+        return result;
+    }
+
     // 구별 deal 기준 중위값 (4.3). 거래 없는 구는 맵에 없다
     @Transactional(readOnly = true)
     public Map<String, Stat> getStatsByGu(StatFilter filter, DepositBand dep) {
@@ -131,16 +168,7 @@ public class DealCardsService {
     }
 
     private StatQuery toQuery(StatFilter filter, Period period) {
-        return StatQuery.builder()
-                .houseTypes(filter.houseTypeCodes())
-                .minArea(filter.getMinArea())
-                .maxArea(filter.getMaxArea())
-                .contractTypes(filter.contractTypeCodes())
-                .fromDate(period.fromDate())
-                .toDate(period.toDateExclusive())
-                .dep1Max(settingProperties.depositBand(DepositBand.D1).max())
-                .dep2Max(settingProperties.depositBand(DepositBand.D2).max())
-                .build();
+        return StatQuery.of(filter, period, settingProperties);
     }
 
     private DealCards toDealCards(StatRow saleRow, List<StatRow> rentRows, List<TrendRow> saleTrendRows,

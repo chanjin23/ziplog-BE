@@ -24,6 +24,7 @@ import com.ziplog.api.stat.dto.StatFilter;
 import com.ziplog.api.stat.repository.ActivityRepository;
 import com.ziplog.api.stat.service.DealCardsService;
 import com.ziplog.api.stat.service.FilterResolver;
+import com.ziplog.api.stat.service.JeonseRatioService;
 import com.ziplog.api.stat.service.PeriodService;
 import java.util.Comparator;
 import java.util.List;
@@ -49,6 +50,7 @@ public class RegionService {
     private final PeriodService periodService;
     private final FilterResolver filterResolver;
     private final DealCardsService dealCardsService;
+    private final JeonseRatioService jeonseRatioService;
 
     // 동 이름 검색 (4.1). 필터와 무관하고, 거래 수는 추이와 같은 24개월
     @Transactional(readOnly = true)
@@ -161,6 +163,7 @@ public class RegionService {
                 .tradeCount24m(activityRepository.countDealsByDong(bjdCd, trend.fromDate(), trend.toDateExclusive()))
                 .period(filter.getPeriod())
                 .cards(dealCardsService.getDongCards(bjdCd, filter, dealCardsService.resolveDepositBand(filter)))
+                .jeonseRatios(jeonseRatioService.getDongRatios(bjdCd, filter))
                 .build();
     }
 

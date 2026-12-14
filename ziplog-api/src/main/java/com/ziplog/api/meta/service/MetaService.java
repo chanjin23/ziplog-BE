@@ -1,7 +1,10 @@
 package com.ziplog.api.meta.service;
 
+import com.ziplog.api.common.code.ContractType;
 import com.ziplog.api.common.code.DealType;
 import com.ziplog.api.common.code.HouseType;
+import com.ziplog.api.common.code.JeonseRatioLevel;
+import com.ziplog.api.common.code.RatioBasis;
 import com.ziplog.api.common.config.SettingProperties;
 import com.ziplog.api.common.dto.CodeLabelDto;
 import com.ziplog.api.meta.dto.MetaResponseDto;
@@ -31,6 +34,9 @@ public class MetaService {
                 .trendMonths(PeriodService.TREND_MONTHS)
                 .houseTypes(Arrays.stream(HouseType.values()).map(CodeLabelDto::of).toList())
                 .dealTypes(Arrays.stream(DealType.values()).map(CodeLabelDto::of).toList())
+                .contractTypes(Arrays.stream(ContractType.values()).map(CodeLabelDto::of).toList())
+                .jeonseRatioLevels(Arrays.stream(JeonseRatioLevel.values()).map(CodeLabelDto::of).toList())
+                .ratioBases(Arrays.stream(RatioBasis.values()).map(CodeLabelDto::of).toList())
                 .sizeBands(settingProperties.sizeBands())
                 .depositBands(settingProperties.depositBands())
                 .jeonseRatio(settingProperties.jeonseRatio())
