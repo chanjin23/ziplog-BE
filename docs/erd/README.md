@@ -54,45 +54,45 @@ erDiagram
     raw_molit_rh_rent_raw ||..o| core_rent : "raw_id (VILLA)"
     raw_molit_offi_rent_raw ||..o| core_rent : "raw_id (OFFICETEL)"
 
-    raw_collect_job["raw.collect_job"] {
+    raw_collect_job["raw.collect_job (수집 단위 로그)"] {
         bigint collect_job_id PK
         varchar(5) lawd_cd FK
         bigint collect_request_id FK
     }
-    raw_collect_request["raw.collect_request"] {
+    raw_collect_request["raw.collect_request (수집 요청)"] {
         bigint collect_request_id PK
     }
-    raw_molit_apt_rent_raw["raw.molit_apt_rent_raw"] {
+    raw_molit_apt_rent_raw["raw.molit_apt_rent_raw (아파트 전월세 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    raw_molit_apt_trade_raw["raw.molit_apt_trade_raw"] {
+    raw_molit_apt_trade_raw["raw.molit_apt_trade_raw (아파트 매매 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    raw_molit_offi_rent_raw["raw.molit_offi_rent_raw"] {
+    raw_molit_offi_rent_raw["raw.molit_offi_rent_raw (오피스텔 전월세 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    raw_molit_offi_trade_raw["raw.molit_offi_trade_raw"] {
+    raw_molit_offi_trade_raw["raw.molit_offi_trade_raw (오피스텔 매매 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    raw_molit_rh_rent_raw["raw.molit_rh_rent_raw"] {
+    raw_molit_rh_rent_raw["raw.molit_rh_rent_raw (연립다세대 전월세 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    raw_molit_rh_trade_raw["raw.molit_rh_trade_raw"] {
+    raw_molit_rh_trade_raw["raw.molit_rh_trade_raw (연립다세대 매매 실거래가 원본)"] {
         bigint raw_id PK
         bigint collect_job_id FK,UK
         integer item_no UK
     }
-    core_building["core.building"] {
+    core_building["core.building (건물 마스터)"] {
         bigint building_id PK
         varchar(10) house_type UK
         varchar(5) sgg_cd FK,UK
@@ -102,19 +102,19 @@ erDiagram
         varchar(100) building_nm UK
         varchar(20) apt_seq UK
     }
-    core_legal_dong["core.legal_dong"] {
+    core_legal_dong["core.legal_dong (법정동 마스터)"] {
         varchar(10) bjd_cd PK
     }
-    core_region["core.region"] {
+    core_region["core.region (실거래 수집 대상 시군구 설정)"] {
         varchar(5) sgg_cd PK
         varchar(10) bjd_cd FK
     }
-    core_rent["core.rent"] {
+    core_rent["core.rent (전월세 정제)"] {
         bigint rent_id PK
         bigint building_id FK
         varchar(10) bjd_cd FK
     }
-    core_trade["core.trade"] {
+    core_trade["core.trade (매매 정제)"] {
         bigint trade_id PK
         bigint building_id FK
         varchar(10) bjd_cd FK
@@ -147,7 +147,7 @@ erDiagram
     raw_molit_rh_rent_raw ||..o| core_rent : "raw_id (VILLA)"
     raw_molit_offi_rent_raw ||..o| core_rent : "raw_id (OFFICETEL)"
 
-    raw_collect_job["raw.collect_job"] {
+    raw_collect_job["raw.collect_job (수집 단위 로그)"] {
         bigint collect_job_id PK "수집 job ID"
         varchar(20) api_type "NOT NULL. API 종류 (APT_TRADE/APT_RENT: 아파트 매매/전월세, RH_TRADE/RH_RENT: 연립다세대 매매/전월세, OFFI_TRADE/OFFI_RENT: 오피스텔 매매/전월세)"
         varchar(5) lawd_cd FK "NOT NULL. 요청 시군구코드 (API LAWD_CD)"
@@ -166,7 +166,7 @@ erDiagram
         bigint collect_request_id FK "이 단위를 실행한 수집 요청 ID (V21 이전 행은 NULL)"
         integer core_loaded_count "core 적재 건수. NULL 이면 미반영이거나, 단위의 최신 job 이 아니라 반영 표시만 한 job"
     }
-    raw_collect_request["raw.collect_request"] {
+    raw_collect_request["raw.collect_request (수집 요청)"] {
         bigint collect_request_id PK "수집 요청 ID (API requestId)"
         varchar(20) source "NOT NULL. 요청 출처 (MANUAL: 실행 인자·관리자 API, SCHEDULED: 정기 수집)"
         varchar(20) status "NOT NULL. 요청 상태 (PENDING/RUNNING/DONE/FAILED). 단위가 하나라도 FAILED 면 FAILED"
@@ -182,7 +182,7 @@ erDiagram
         timestamptz started_at "실행 시작 시각"
         timestamptz finished_at "실행 종료 시각"
     }
-    raw_molit_apt_rent_raw["raw.molit_apt_rent_raw"] {
+    raw_molit_apt_rent_raw["raw.molit_apt_rent_raw (아파트 전월세 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -213,7 +213,7 @@ erDiagram
         varchar road_nm_bonbun "[roadnmbonbun] 도로명 건물 본번"
         varchar road_nm_bubun "[roadnmbubun] 도로명 건물 부번"
     }
-    raw_molit_apt_trade_raw["raw.molit_apt_trade_raw"] {
+    raw_molit_apt_trade_raw["raw.molit_apt_trade_raw (아파트 매매 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -239,7 +239,7 @@ erDiagram
         varchar buyer_gbn "[buyerGbn] 매수자 구분 (개인/법인/기타 등)"
         varchar land_leasehold_gbn "[landLeaseholdGbn] 토지임대부 아파트 여부 (Y/N)"
     }
-    raw_molit_offi_rent_raw["raw.molit_offi_rent_raw"] {
+    raw_molit_offi_rent_raw["raw.molit_offi_rent_raw (오피스텔 전월세 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -263,7 +263,7 @@ erDiagram
         varchar pre_deposit "[preDeposit] 종전계약 보증금 (만원)"
         varchar pre_monthly_rent "[preMonthlyRent] 종전계약 월세 (만원)"
     }
-    raw_molit_offi_trade_raw["raw.molit_offi_trade_raw"] {
+    raw_molit_offi_trade_raw["raw.molit_offi_trade_raw (오피스텔 매매 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -287,7 +287,7 @@ erDiagram
         varchar sler_gbn "[slerGbn] 매도자 구분 (개인/법인/기타 등)"
         varchar buyer_gbn "[buyerGbn] 매수자 구분 (개인/법인/기타 등)"
     }
-    raw_molit_rh_rent_raw["raw.molit_rh_rent_raw"] {
+    raw_molit_rh_rent_raw["raw.molit_rh_rent_raw (연립다세대 전월세 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -311,7 +311,7 @@ erDiagram
         varchar pre_deposit "[preDeposit] 종전계약 보증금 (만원)"
         varchar pre_monthly_rent "[preMonthlyRent] 종전계약 월세 (만원)"
     }
-    raw_molit_rh_trade_raw["raw.molit_rh_trade_raw"] {
+    raw_molit_rh_trade_raw["raw.molit_rh_trade_raw (연립다세대 매매 실거래가 원본)"] {
         bigint raw_id PK "원본 행 ID"
         bigint collect_job_id FK,UK "NOT NULL. 수집 job ID"
         integer item_no UK "NOT NULL. 수집 job 내 순번 = (pageNo-1) * numOfRows + 페이지 내 순번"
@@ -337,7 +337,7 @@ erDiagram
         varchar sler_gbn "[slerGbn] 매도자 구분 (개인/법인/기타 등)"
         varchar buyer_gbn "[buyerGbn] 매수자 구분 (개인/법인/기타 등)"
     }
-    core_building["core.building"] {
+    core_building["core.building (건물 마스터)"] {
         bigint building_id PK "건물 ID (API buildingId)"
         varchar(10) house_type UK "NOT NULL. 주거 유형 (APT: 아파트, VILLA: 연립다세대, OFFICETEL: 오피스텔)"
         varchar(5) sgg_cd FK,UK "NOT NULL. 시군구코드"
@@ -353,7 +353,7 @@ erDiagram
         timestamptz created_at "NOT NULL. 등록 시각"
         timestamptz updated_at "NOT NULL. 수정 시각"
     }
-    core_legal_dong["core.legal_dong"] {
+    core_legal_dong["core.legal_dong (법정동 마스터)"] {
         varchar(10) bjd_cd PK "법정동코드 10자리 (시도2 + 시군구3 + 읍면동3 + 리2)"
         varchar(2) sido_cd "시도코드 2자리 (bjd_cd 앞 2자리, 자동 계산)"
         varchar(5) sgg_cd "시군구코드 5자리 (bjd_cd 앞 5자리, 자동 계산) = 실거래 API LAWD_CD"
@@ -368,13 +368,13 @@ erDiagram
         date source_date "NOT NULL. 이 행을 마지막으로 반영한 원본 파일 기준일"
         timestamptz updated_at "NOT NULL. 수정 시각"
     }
-    core_region["core.region"] {
+    core_region["core.region (실거래 수집 대상 시군구 설정)"] {
         varchar(5) sgg_cd PK "시군구코드 5자리 = 실거래 API LAWD_CD"
         varchar(10) bjd_cd FK "법정동 마스터의 시군구 행 코드 (sgg_cd || 00000, 자동 계산)"
         boolean collect_enabled "NOT NULL. 수집 대상 여부"
         timestamptz created_at "NOT NULL. 등록 시각"
     }
-    core_rent["core.rent"] {
+    core_rent["core.rent (전월세 정제)"] {
         bigint rent_id PK "전월세 거래 ID"
         bigint building_id FK "NOT NULL. 건물 ID"
         varchar(10) house_type "NOT NULL. 주거 유형 (APT/VILLA/OFFICETEL, 수집 API 종류로 결정. 건물과 같은 값)"
@@ -399,7 +399,7 @@ erDiagram
         bigint raw_id "NOT NULL. 출처 원본 행 ID (원본 테이블은 job 의 api_type 으로 결정. raw 보존 정책으로 삭제될 수 있어 FK 미설정)"
         timestamptz loaded_at "NOT NULL. 적재 시각"
     }
-    core_trade["core.trade"] {
+    core_trade["core.trade (매매 정제)"] {
         bigint trade_id PK "매매 거래 ID"
         bigint building_id FK "NOT NULL. 건물 ID"
         varchar(10) house_type "NOT NULL. 주거 유형 (APT/VILLA/OFFICETEL, 수집 API 종류로 결정. 건물과 같은 값)"

@@ -19,7 +19,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 /**
- * 수동 요청 등록 모드 (D7): --collect.request={종류|ALL}:{구|ALL}:{yyyy-MM}:{yyyy-MM} [--collect.reason=…]
+ * 수동 요청 등록 모드 (D7): --collect.request={종류|ALL}:{법정동코드 5자리|ALL}:{yyyy-MM}:{yyyy-MM} [--collect.reason=…]
  * 검증 후 MANUAL 요청을 INSERT 하고 종료한다. 실행은 상주 batch 의 폴링이 한다
  */
 @Slf4j
@@ -61,7 +61,7 @@ public class CollectRequestCommand implements ApplicationRunner, ExitCodeGenerat
         String[] parts = value == null ? new String[0] : value.split(":", -1);
         if (parts.length != 4) {
             throw new GlobalException(ErrorCode.INVALID_PARAMETER,
-                    "형식: {종류|ALL}:{구|ALL}:{yyyy-MM}:{yyyy-MM}, 입력: " + value);
+                    "형식: {종류|ALL}:{법정동코드 5자리|ALL}:{yyyy-MM}:{yyyy-MM}, 입력: " + value);
         }
         List<String> types = ALL.equalsIgnoreCase(parts[0])
                 ? Arrays.stream(MolitApiType.values()).map(Enum::name).toList()

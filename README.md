@@ -81,10 +81,11 @@ Successfully applied 22 migrations to schema "public", now at version v22
 상주 batch 가 떠 있는 상태에서 **다른 터미널**에서 요청만 등록한다. 등록 모드는 웹·스케줄러 없이 요청을 INSERT 하고 바로 종료하며, 실행은 상주 batch 가 1분 안에 가져간다 (SDD-003 §7).
 
 ```bash
-# 형식 {종류 콤마|ALL}:{구 콤마|ALL}:{시작 yyyy-MM}:{끝 yyyy-MM}
+# 형식 {종류 콤마|ALL}:{법정동코드 5자리 콤마|ALL}:{시작 yyyy-MM}:{끝 yyyy-MM}
 ./gradlew :ziplog-batch:bootRun --args='--collect.request=APT_TRADE,APT_RENT:11680:2024-01:2024-12 --collect.reason=재수집'
 ```
 
+- 법정동코드 5자리: 10자리 법정동코드의 앞 5자리 = 시군구 단위 (API `LAWD_CD`, 예: `11680` 강남구). `core.region` 에 있는 코드만 받는다. `ALL` 은 `core.region` 에서 사용 중(enabled)인 구 전체
 - 종류: `APT_TRADE, APT_RENT, RH_TRADE, RH_RENT, OFFI_TRADE, OFFI_RENT`. 한 요청은 단위(종류 × 구 × 월) 1,000개까지
 - 진행 중 요청과 범위가 겹치면 거절된다. 결과는 `raw.collect_request`(요청), `raw.collect_job`(단위) 에서 본다
 - 수집이 끝나면 같은 Job 의 `applyStep` 이 core 에 반영한다 (`core.building / trade / rent`). 단위별 반영 건수는 `raw.collect_job.core_loaded_count`, 변환 불가로 버린 행 = `loaded_count - core_loaded_count` (SDD-003 §10)
