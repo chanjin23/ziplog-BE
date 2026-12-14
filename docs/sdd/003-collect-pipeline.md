@@ -1,10 +1,10 @@
-# SDD-003. 수집 파이프라인 — 1단계 수집 (API → raw)
+# SDD-003. 수집 파이프라인 — 1단계 수집 (API → raw) · 2단계 정제 (raw → core)
 
 | 항목 | 내용 |
 |---|---|
-| 상태 | **1단계(수집) 구현 완료** (V21, 2026-12-11). SQL 을 MyBatis 로 전환 (D16, 2026-12-14). 36개월 백필은 실행 전 확인 대기. 2단계(정제)는 §10 에 자리만 둔다 |
+| 상태 | **1단계(수집) 구현 완료** (V21, 2026-12-11). SQL 을 MyBatis 로 전환 (D16, 2026-12-14). 36개월 백필은 실행 전 확인 대기. **2단계(정제) 구현 완료** (§10, D17~D25, V22, 2026-12-14) |
 | 작성일 | 2026-12-11 |
-| 범위 | 국토교통부 실거래 API 6종 → `raw` 적재. 재수집 요청 테이블, 폴링, 정기 수집, 수동 요청, 실패·한도 처리, 초기 백필 |
+| 범위 | 국토교통부 실거래 API 6종 → `raw` 적재. 재수집 요청 테이블, 폴링, 정기 수집, 수동 요청, 실패·한도 처리, 초기 백필. 2단계: `raw` → `core` 정제 (§10) |
 | 스택 | Spring Batch 6 (`ziplog-batch`), `RestClient`, MyBatis 3.5 (`mybatis-spring-boot-starter` 4.1, XML 매퍼), PostgreSQL 17, Flyway |
 | 상위 결정 | TRD A4~A6·A10·A11, SDD-001 D4·§5.2·§7, SDD-002 D1·D2·§6, `docs/API.md` §6 |
 | 선행 | SDD-002 마이그레이션 V14~V20 (빌라·오피스텔 raw, `api_type` 6종) |
@@ -20,7 +20,7 @@
 - 화면에 필요한 **최근 36개월**을 처음에 백필한다
 
 ### 비목표
-- raw → core 정제, raw 보존 정책(30일 삭제) 실행 → 2단계 (§10)
+- raw 보존 정책(30일 삭제) 실행, 화면 기준일 → 후속 (§10.7). raw → core 정제는 2단계로 §10 에서 정한다
 - 관리자 API(`/api/admin/collect-requests`, `/collect-jobs`) 구현 → 인증과 함께 2차 (API15). 테이블은 이 문서가 정한다
 - 전체 이력 백필 (아파트 매매 2006~, 전월세 2011~) → 후속 (O4)
 
@@ -119,7 +119,7 @@ sequenceDiagram
 |---|---|---|---|
 | collect_request_id | BIGINT | FK → raw.collect_request, NULL 허용 | 이 단위를 실행한 요청. 기존 행은 NULL |
 
-인덱스 `ix_collect_job_request (collect_request_id)` 추가. 나머지는 SDD-001 §5.2 그대로 (한 job = 한 단위의 모든 페이지, `loaded_count <> total_count` 면 FAILED).
+인덱스 `ix_collect_job_request (collect_request_id)` 추가. 2단계에서 `core_loaded_count` 추가 (V22, §10.5). 나머지는 SDD-001 §5.2 그대로 (한 job = 한 단위의 모든 페이지, `loaded_count <> total_count` 면 FAILED).
 
 ### 4.3 마이그레이션
 
@@ -287,15 +287,142 @@ mybatis:
 
 ---
 
-## 10. 2단계 — 정제 (raw → core) [미확정]
+## 10. 2단계 — 정제 (raw → core)
 
-이번에 정하지 않는다. 설계할 때 다룰 것:
+**구현 완료** (V22, 2026-12-14). 결정 D17~D25. 테이블 정의는 SDD-002 §5.3~5.5, 교체 단위는 SDD-002 §6·D11 을 따른다.
 
-- 실행 시점: 수집 Job 의 다음 Step 으로 붙일지, `core_applied_at IS NULL` 인 job 을 따로 폴링할지
-- 처리 방식: 행 단위 변환 + 실패 행 skip 이 필요하면 **chunk**(`MyBatisCursorItemReader` → Processor → `MyBatisBatchItemWriter`, D16)를 먼저 검토한다. `INSERT … SELECT` 한 번으로 되면 Tasklet
-- SDD-002 §6 의 교체 단위 `(house_type, sgg_cd, 월)` 와 건물 자연키 upsert
-- raw 보존 정책 실행 (SDD-001 §7: 최신 SUCCESS 외 30일 후 삭제)
-- 화면 기준일(`/api/meta` 의 `dataDate`) 정의 → SDD-004 와 함께
+### 10.1 실행 구조
+
+```mermaid
+sequenceDiagram
+    participant POL as 폴링
+    participant JOB as collectJob
+    participant DB as PostgreSQL
+
+    POL->>JOB: JobOperator.start(collectJob, requestId)
+    JOB->>DB: collectStep — 단위 수집 (§5.3)
+    Note over JOB: collectStep COMPLETED 일 때만
+    loop 반영 대기 단위 (api_type → 구 → 월)
+        JOB->>DB: 대상 job = 단위의 최신 SUCCESS job
+        Note over JOB,DB: 트랜잭션 하나 (REQUIRES_NEW)
+        JOB->>DB: core.building upsert (자연키)
+        JOB->>DB: DELETE core.{trade|rent} (house_type, 구, 월)
+        JOB->>DB: INSERT … SELECT FROM raw.molit_…_raw
+        JOB->>DB: collect_job.core_applied_at · core_loaded_count
+    end
+    JOB->>DB: 요청 DONE / FAILED (§5.4)
+```
+
+- **반영 대기 단위**: `status = 'SUCCESS' AND core_applied_at IS NULL` 인 `collect_job` 이 하나라도 있는 `(api_type, lawd_cd, deal_ymd)`. 이번 요청의 단위만이 아니라 남아 있던 것 전부다 (인덱스 `ix_collect_job_pending`)
+- 순서: `api_type` → `lawd_cd` → `deal_ymd` (문자열 순: `APT_RENT` → `APT_TRADE` → `OFFI_*` → `RH_*`). 진행 위치는 ExecutionContext 에 마지막 단위 키(`APT_TRADE:11680:202410`)로 둔다
+
+### 10.2 설계 결정
+
+| ID | 결정 | 근거 |
+|---|---|---|
+| D17 | 정제는 `collectJob` 의 두 번째 Step **`applyStep`**(Tasklet)이다. `collectStep` 이 COMPLETED 일 때만 돈다 (단위 FAILED 가 있어도 Step 은 COMPLETED, §5.3). 대상은 이번 요청 단위가 아니라 **반영 대기 단위 전부** | 수집 직후 화면에 반영되고 실행 경로가 하나다 (TRD A10). 한도 초과(D9)로 `collectStep` 이 FAILED 면 `applyStep` 을 건너뛰고, 그때까지 받은 단위는 다음 요청의 `applyStep` 이 반영한다 |
+| D18 | 반영 단위 = 수집 단위. 단위의 **최신 SUCCESS job**(`finished_at DESC, collect_job_id DESC`)만 core 에 교체 적재하고, 같은 단위의 다른 대기 job 은 `core_applied_at` 만 채운다(`core_loaded_count` NULL). 최신 SUCCESS 가 이미 반영돼 있으면 표시만 한다 | SDD-001 D5·§6. 옛 스냅샷이 새 스냅샷을 덮지 않는다 |
+| D19 | **단위 하나 = 트랜잭션 하나** (`REQUIRES_NEW`): building upsert → `apt_seq`·`road_nm` 채우기 → core DELETE → INSERT … SELECT → `collect_job` 반영 표시. `execute()` 한 번에 단위 하나, 진행 위치는 ExecutionContext 의 마지막 단위 키(keyset) | 교체가 원자적이라 화면이 반쯤 지워진 달을 보지 않는다. 실패한 단위는 대기로 남고 커서는 그 단위를 지나간다 |
+| D20 | 변환은 **SQL `INSERT … SELECT`** (MyBatis XML, D16). 변환식은 `<sql>` 조각으로 모아 6종이 함께 쓴다. **DB 함수는 만들지 않는다** | 행마다 Java 로 바꾸는 chunk 보다 빠르고 규칙이 SQL 한 곳에 모인다. 규칙을 바꿀 때 마이그레이션 없이 코드만 바꾼다 |
+| D21 | 문자열 → 숫자·날짜는 **`CASE` 로 형식을 먼저 확인한 뒤** 캐스팅한다. 필수 값(§10.4 "행 제외")이 변환 불가면 그 행을 넣지 않고, 선택 값은 NULL 로 넣는다 | PostgreSQL 은 `WHERE`·`AND` 의 평가 순서를 보장하지 않는다. 정규식 조건과 캐스팅을 `AND` 로 나란히 두면 잘못된 행에서 캐스팅 오류로 단위 전체가 실패한다. `CASE` 는 순서를 보장한다 |
+| D22 | `raw.collect_job.core_loaded_count`(V22)에 core 적재 건수를 남긴다. `loaded_count − core_loaded_count` = 변환 불가로 버린 행. 0 보다 크면 warn 로그 | 버린 행의 원문은 raw 에 남아 있어 다시 조회하면 된다. 행 단위 오류 테이블은 두지 않는다 |
+| D23 | 단위 반영 중 SQL 오류는 **그 단위만 롤백**하고 다음 단위로 간다. 실패 단위가 하나라도 있으면 Step 끝에서 `COLLECT-004` 예외 → Job FAILED → 요청 FAILED (`정제 실패 단위 N개`) | 수집 D8 과 같은 격리. 실패 단위는 대기로 남아 다음 `applyStep` 이 다시 시도한다 |
+| D24 | `core.building` 행은 지우지 않는다. 교체로 거래가 없어진 건물도 남긴다 | 자연키 마스터다 (SDD-002 D5). `buildingId` 가 바뀌지 않아야 화면 링크가 유지된다 |
+| D25 | 정제 규칙을 바꾸면 대상 단위 최신 SUCCESS job 의 `core_applied_at` 을 NULL 로 되돌린다 → 다음 `applyStep` 이 다시 적재한다. **재정제 전용 명령은 만들지 않는다** (O6) | raw 가 원본이라 core 는 언제든 다시 만든다 (SDD-001 D1). 다음 요청(늦어도 다음 날 04:00 정기 수집)에 반영된다 |
+
+### 10.3 단위 반영 (트랜잭션 하나)
+
+`api_type` 이 raw 테이블, core 테이블, `house_type`, 건물명 컬럼을 정한다 (SDD-002 §6). 파라미터는 대상 job 의 `collect_job_id`, `lawd_cd`, `deal_ymd`.
+
+1. **대상 job**: 단위의 최신 SUCCESS job. 이미 반영됐으면 4~6 을 건너뛰고 7 만
+2. **building upsert**: 대상 job 의 유효 행(§10.4)에서 자연키별 한 행(`item_no` 가 가장 작은 행)을 골라 `INSERT … ON CONFLICT (house_type, sgg_cd, umd_nm, jibun, building_nm) DO UPDATE`
+   - 새 행은 `apt_seq` 없이 넣는다 (`ON CONFLICT` 는 자연키 하나만 처리하므로 `apt_seq` UNIQUE 위반을 피한다)
+   - 기존 행: `first_seen_ym = LEAST`, `last_seen_ym = GREATEST`, `build_year`·`bjd_cd` 는 NULL 일 때만 채운다, `updated_at = now()`
+3. **`apt_seq`·`road_nm`** (APT_RENT 만): NULL 인 건물에만 채운다. `apt_seq` 는 다른 건물이 이미 쓰거나, 단위 안에서 한 값이 여러 자연키에 나오면 채우지 않는다 (SDD-001 §5.7)
+4. **DELETE** `core.{trade|rent}` `WHERE house_type = ? AND sgg_cd = ? AND deal_date >= 월초 AND deal_date < 익월초` (SDD-002 D11)
+5. **INSERT … SELECT** `FROM raw.molit_…_raw r JOIN core.building b ON 자연키 LEFT JOIN core.legal_dong` `WHERE r.collect_job_id = ?` + 유효 행 조건
+6. 대상 job: `core_applied_at = now()`, `core_loaded_count = 5 의 건수`
+7. 같은 단위의 다른 대기 job: `core_applied_at = now()` 만
+8. info 로그 `[{api_type} {lawd_cd} {deal_ymd}] raw {}건 → core {}건`, 버린 행이 있으면 warn
+
+### 10.4 변환 규칙
+
+공백 = `trim` 후 빈 문자열. 날짜 `yy.MM.dd` 는 `20yy` 로 본다 (수집 범위가 2006년 이후, SDD-001 D13).
+
+**공통 (trade·rent)**
+
+| core 컬럼 | raw | 규칙 | 변환 불가·공백 |
+|---|---|---|---|
+| `house_type` | (`api_type`) | `APT_*` → APT, `RH_*` → VILLA, `OFFI_*` → OFFICETEL | — |
+| `sgg_cd` | `sgg_cd` | 대상 job 의 `lawd_cd`. raw 값이 다르면 | 행 제외 |
+| `umd_nm` | `umd_nm` | trim | 행 제외 |
+| (`building_nm`) | `apt_nm` / `mhouse_nm` / `offi_nm` | trim | 행 제외 |
+| (`jibun`) | `jibun` | trim | `''` |
+| `building_id` | | 위 자연키로 `core.building` 조인 | — |
+| `bjd_cd` | | `core.legal_dong` `level = 'UMD'` 이고 `(sgg_cd, umd_nm)` 같은 행 | NULL |
+| `deal_ym` | | 대상 job 의 `deal_ymd` | — |
+| `deal_date` | `deal_year`·`deal_month`·`deal_day` | 날짜. **`deal_ym` 과 같은 달이어야 한다** (다른 달이면 교체 범위 밖에 남아 중복이 생긴다) | 행 제외 |
+| `exclu_use_ar` | `exclu_use_ar` | `NUMERIC(8,2)`, 둘째 자리 반올림 (SDD-002 O4) | 행 제외 |
+| `floor` | `floor` | 정수. 음수 = 지하 (빌라 실측 `-1`) | NULL |
+| `build_year` | `build_year` | 정수 | NULL (오피스텔 전월세 실측 공백 5건) |
+| `collect_job_id`·`raw_id` | | 출처 | — |
+
+**매매 (`core.trade`)**
+
+| core 컬럼 | raw | 규칙 | 변환 불가·공백 |
+|---|---|---|---|
+| `deal_amount` | `deal_amount` | 콤마 제거, 만원 | 행 제외 |
+| `dealing_gbn`·`sler_gbn`·`buyer_gbn`·`estate_agent_sgg_nm` | 같은 이름 | trim | NULL |
+| `rgst_date` | `rgst_date` | `yy.MM.dd` (APT·VILLA. 오피스텔 raw 에는 컬럼이 없다) | NULL |
+| `is_canceled` | `cdeal_type` | `'O'` 이면 TRUE | FALSE |
+| `cancel_date` | `cdeal_day` | `yy.MM.dd` | NULL |
+| `apt_dong` | `apt_dong` | APT 만. trim | NULL |
+| `is_land_leasehold` | `land_leasehold_gbn` | APT 만. `'Y'` 이면 TRUE, 아니면 FALSE. 다른 유형은 NULL | — |
+
+**전월세 (`core.rent`)**
+
+| core 컬럼 | raw | 규칙 | 변환 불가·공백 |
+|---|---|---|---|
+| `deposit`·`monthly_rent` | 같은 이름 | 콤마 제거, 만원 | 행 제외 |
+| `rent_type` | | `monthly_rent = 0` → JEONSE, 아니면 WOLSE | — |
+| `contract_type` | `contract_type` | `신규` → NEW, `갱신` → RENEWAL | NULL (SDD-002 O2) |
+| `contract_start_ym`·`contract_end_ym` | `contract_term` | `yy.MM~yy.MM` → `20yyMM` 두 개. `~yy.MM` 은 시작 NULL (실측 아파트 39건) | NULL (실측 아파트 75건) |
+| `is_rr_right_used` | `use_rr_right` | `사용` → TRUE, `contract_type` 이 있고 미사용 → FALSE, `contract_type` 공백 → NULL (SDD-001 §5.7) | — |
+| `pre_deposit`·`pre_monthly_rent` | 같은 이름 | 콤마 제거, 만원 | NULL |
+
+**건물 (`core.building`)** — 자연키 `(house_type, sgg_cd, umd_nm, jibun, building_nm)` 는 위 규칙 그대로
+
+| 컬럼 | 규칙 |
+|---|---|
+| `bjd_cd` | 위와 같은 매칭. 기존 값이 NULL 일 때만 채운다 |
+| `build_year` | 최초 관측값. 기존 값이 NULL 일 때만 채운다 |
+| `road_nm`·`apt_seq` | APT_RENT 만 (§10.3-3) |
+| `first_seen_ym`·`last_seen_ym` | `deal_ym` 의 최소·최대 |
+
+### 10.5 테이블 변경 (V22)
+
+| 테이블 | 변경 |
+|---|---|
+| `raw.collect_job` | `core_loaded_count INTEGER` 추가 — core 적재 건수 (D22). NULL 이면 미반영이거나, 최신 job 이 아니라 표시만 한 job |
+
+SDD-001 §5.2 에 반영하고 ERD 를 재생성한다.
+
+### 10.6 클래스 구성
+
+| 클래스 | 역할 |
+|---|---|
+| `MolitApiType` | `houseType`, `buildingNameColumn`, `trade`(매매 여부), `coreTable` 을 더한다 |
+| `CoreApplyMapper` + `mapper/collect/CoreApplyMapper.xml` | 반영 대기 단위 조회, building upsert, `apt_seq` 채우기, core DELETE·INSERT, 반영 표시. 변환식은 `<sql>` 조각 (D20) |
+| `CoreApplyService` | 단위 하나 반영 (§10.3). `REQUIRES_NEW` 트랜잭션, 실패하면 롤백 후 결과만 돌려준다 (D23) |
+| `CoreApplyTasklet` | `applyStep`. `execute()` 한 번에 단위 하나, keyset 커서, 끝에서 실패 단위 수 확인 (D19·D23) |
+| `CollectJobConfig` | `collectStep → applyStep` |
+| `ErrorCode.COLLECT_APPLY_FAILED` | `COLLECT-004` "core 반영에 실패한 수집 단위가 있습니다." (batch 내부, HTTP 응답에는 쓰지 않는다) |
+
+### 10.7 범위 밖
+
+- raw 보존 정책 실행 (SDD-001 §7: 최신 SUCCESS 외 30일 후 삭제) → 후속. 지금은 raw 가 쌓이기만 한다
+- 화면 기준일(`/api/meta` 의 `dataDate`) 정의 → SDD-004
+- 재정제 전용 명령 (D25, O6)
 
 ---
 
@@ -306,6 +433,13 @@ mybatis:
 - [x] `:ziplog-batch:bootRun` 이 상주하고 `GET localhost:8081/actuator/health` 가 `UP`
 - [x] 로컬 실측: 강남구 2024-10 6종 요청 → `collect_job` 6행 SUCCESS, `loaded_count = total_count`, 신규 4종 건수가 SDD-002 §2.1 실측(44 / 581 / 86 / 289)과 같다 (§11.1)
 - [x] MyBatis 전환 (D16, 2026-12-14): batch 테스트 30개 통과. 로컬 실측 `--collect.request=APT_TRADE:11680:2024-10:2024-10` → 요청 DONE, `collect_job` SUCCESS 305/305건, `item_no` 1~305, 배열·`from_ym` 저장값 확인
+- [x] 2단계 정제 (§10): `CoreApplyIntegrationTest` 6개 (batch 테스트 36개 전부 통과). 6종 수집 → `applyStep` 후 core 행 수 = raw 행 수 − 버린 행, 변환 규칙별 값 (해제·등기일·없는 날짜·계약기간 3형식·지하층·공백 지번/`build_year`·JEONSE/WOLSE·NEW/RENEWAL·면적 반올림)
+- [x] 같은 단위를 두 번 수집하면 최신 스냅샷만 core 에 있고, 둘 다 대기면 옛 job 은 `core_applied_at` 만 채워진다 (재정제 D25 포함)
+- [x] APT 교체가 같은 구·월의 VILLA 행을 지우지 않는다
+- [x] 매매·전월세가 같은 자연키면 건물 행 하나를 쓰고, `apt_seq`·`road_nm` 이 채워진다. `apt_seq` 충돌 시 채우지 않는다. 같은 주소·이름의 오피스텔은 다른 건물
+- [x] 변환 불가 행(금액 형식·다른 달·다른 구)은 제외되고 `core_loaded_count` 와 warn 로그로 남는다
+- [x] 한 단위 반영이 실패하면 building 까지 롤백되고, 다른 단위는 반영, 요청은 FAILED (`COLLECT-004`)
+- [x] 로컬 실측: 강남구 2024-10 6종 (§11.2)
 - [ ] 백필 36개월: 실행 전 확인받고 실행, 종류별 단위 수·호출 수·소요 시간·FAILED 단위를 이 문서에 기록
 - [ ] 정기 수집이 04:00 에 요청을 만들고 처리된다 (cron 을 앞당겨 로컬 확인) — **미검증**. 등록 규칙(1일 12개월·그 외 3개월·겹침 건너뛰기)은 통합 테스트로만 확인. 실제로 돌리면 약 450단위를 호출하므로 백필과 함께 확인받고 실행
 
@@ -325,6 +459,23 @@ mybatis:
 - 6종 모두 raw 컬럼에 없는 응답 필드가 없었다 (D11 warn 0건)
 - 등록 모드: 알 수 없는 종류 → `COMMON-001`, 종료 코드 1. 진행 중 요청과 겹침 → `COLLECT-003`
 
+### 11.2 로컬 실측 — 2단계 정제 (2026-12-14)
+
+§11.1 로 받아 둔 강남구 2024-10 raw (6종, 아파트 매매는 스냅샷 2개)를 API 호출 없이 반영했다.
+
+| api_type | raw (`loaded_count`) | core (`core_loaded_count`) | 버린 행 |
+|---|---|---|---|
+| `APT_TRADE` | 305 | 305 | 0 (옛 스냅샷 job 은 표시만, `core_loaded_count` NULL) |
+| `APT_RENT` | 1,730 | 1,730 | 0 |
+| `RH_TRADE` | 44 | 44 | 0 |
+| `RH_RENT` | 581 | 581 | 0 |
+| `OFFI_TRADE` | 86 | 86 | 0 |
+| `OFFI_RENT` | 289 | 289 | 0 |
+
+- `bjd_cd` 매칭 **100%** (거래·건물 모두). 해제 거래 APT 17 / VILLA 2 / OFFICETEL 4
+- 건물 APT 331 (`apt_seq`·`road_nm` 309, 매매·전월세 공유 110) / VILLA 469 / OFFICETEL 107 (`build_year` 공백 1)
+- 아파트 전월세 `contract_type`: NEW 1,134 (시작월 없는 `~yy.MM` 39) / RENEWAL 520 / NULL 76 (`contract_term` 공백 75)
+
 ---
 
 ## 12. 다른 문서 반영
@@ -338,6 +489,7 @@ mybatis:
 | `CLAUDE.md`, `README.md` | batch 가 상주 프로세스로 바뀜, 수동 요청 명령, actuator 포트 | 반영 (구현 시) |
 | `docs/erd` | 재생성 (`raw.collect_request`) | 반영 (구현 시) |
 | `CLAUDE.md`, `README.md`, TRD A7·A8, 컨벤션 §1·§2·§11·§12·§14 | batch SQL 을 MyBatis 로 (D16) | 반영 (2026-12-14) |
+| `CLAUDE.md`, `README.md`, SDD-001 §5.2, `docs/erd` | 2단계 정제 구현, V22 `core_loaded_count` | 반영 (2026-12-14) |
 
 ---
 
@@ -349,4 +501,5 @@ mybatis:
 | O2 | 빌라·오피스텔 제공 시작월 (SDD-002 O3) | `startYm` 미정. 36개월 백필에는 영향 없음 | 전체 이력 백필 전에 몇 번의 호출로 측정 |
 | O3 | 거래가 없는 달의 응답 (`resultCode=000, totalCount=0` 인지 다른 코드인지) | 아파트는 `000` / 0건 (SDD-001 §2) | 신규 4종을 작은 구·옛날 달로 확인 |
 | O4 | 전체 이력 백필 범위·일정 | 후속 (D12) | 화면에 장기 추이가 필요해질 때 |
-| O5 | 2단계 정제 설계 (§10) | 미정 | 수집 구현 후 |
+| O5 | 2단계 정제 설계 (§10) | **결정 (2026-12-14)**: D17~D25 | 종결 |
+| O6 | 재정제 전용 명령 (정제 규칙 변경 시 core 다시 만들기) | `core_applied_at` 을 NULL 로 되돌려 다음 `applyStep` 에 맡긴다 (D25) | 규칙 변경이 잦아지거나 즉시 반영이 필요해질 때 실행 인자 명령 추가 |

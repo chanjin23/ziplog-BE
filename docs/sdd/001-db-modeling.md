@@ -309,6 +309,7 @@ Seed: `core.legal_dong` 에서 `sido_cd='11' AND level='SGG'` 25행 (서울 25�
 | started_at | TIMESTAMPTZ | NOT NULL DEFAULT now() | |
 | finished_at | TIMESTAMPTZ | | |
 | core_applied_at | TIMESTAMPTZ | | core 반영 시각. NULL 이면 미반영 |
+| core_loaded_count | INTEGER | | core 적재 건수 (V22, SDD-003 D22). NULL 이면 미반영이거나 최신 job 이 아니라 표시만 한 job |
 
 인덱스
 - `ix_collect_job_unit (api_type, lawd_cd, deal_ymd, finished_at DESC) WHERE status = 'SUCCESS'` — 단위별 최신 성공 job 조회

@@ -60,6 +60,39 @@ public enum MolitApiType {
         this.columns = fields.stream().map(MolitApiType::toColumn).toList();
     }
 
+    /**
+     * core house_type (SDD-002 §6): APT_* → APT, RH_* → VILLA, OFFI_* → OFFICETEL
+     */
+    public String getHouseType() {
+        return switch (this) {
+            case APT_TRADE, APT_RENT -> "APT";
+            case RH_TRADE, RH_RENT -> "VILLA";
+            case OFFI_TRADE, OFFI_RENT -> "OFFICETEL";
+        };
+    }
+
+    /**
+     * raw 의 건물명 컬럼 (아파트 aptNm, 연립다세대 mhouseNm, 오피스텔 offiNm)
+     */
+    public String getBuildingNameColumn() {
+        return switch (this) {
+            case APT_TRADE, APT_RENT -> "apt_nm";
+            case RH_TRADE, RH_RENT -> "mhouse_nm";
+            case OFFI_TRADE, OFFI_RENT -> "offi_nm";
+        };
+    }
+
+    public boolean isTrade() {
+        return name().endsWith("_TRADE");
+    }
+
+    /**
+     * core 반영 대상 테이블 (SDD-002 §6)
+     */
+    public String getCoreTable() {
+        return isTrade() ? "core.trade" : "core.rent";
+    }
+
     public static String toColumn(String field) {
         String override = ColumnOverrides.MAP.get(field);
         if (override != null) {

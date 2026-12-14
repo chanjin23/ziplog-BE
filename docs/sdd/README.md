@@ -10,7 +10,7 @@ SDD-006 멀티모듈 전환 → SDD-002 → SDD-003 → SDD-004 → SDD-005
 |---|---|---|---|
 | [001](001-db-modeling.md) | 서울 아파트 실거래가 DB 모델링 | Draft | — |
 | [002](002-housing-type-expansion.md) | DB 재설계 (주거 유형 확장) | 구현 완료 (V14~V20) | — |
-| [003](003-collect-pipeline.md) | 수집 파이프라인 (1단계 수집 구현, 2단계 정제 미정) | 1단계 구현 완료 (V21) | 002 |
+| [003](003-collect-pipeline.md) | 수집 파이프라인 (1단계 수집, 2단계 정제) | 1·2단계 구현 완료 (V21·V22) | 002 |
 | 004 | 조회 API | 예정 | 002, 003 |
 | 005 | 배포·운영 | 예정 | 004 |
 | [006](006-multi-module.md) | Gradle 멀티모듈 전환 (`ziplog-db / api / batch`) | 완료 | — |
@@ -31,7 +31,8 @@ SDD-006 멀티모듈 전환 → SDD-002 → SDD-003 → SDD-004 → SDD-005
 - [x] 수집 API 6종 (SDD-002 §6) → `MolitApiType` + StAX 범용 파서
 - [x] 구현: V21, `collectJob`, 강남구 실측 (§11.1)
 - [ ] 최근 36개월 백필 (실행 전 범위·호출 수 확인), 04:00 정기 수집 실동작 확인
-- [ ] 2단계 정제 raw → core 설계 (SDD-003 §10)
+- [x] 2단계 정제 raw → core 설계 (SDD-003 §10) → `applyStep`, 단위별 SQL 교체 적재, `core_loaded_count` (D17~D25)
+- [x] 2단계 구현: V22, `applyStep`, 강남구 실측 (SDD-003 §11.2)
 - [ ] 빌라·오피스텔 제공 시작월 측정, 전체 이력 백필 (SDD-003 O2·O4)
 - [ ] 적재 후 데이터 분포 확인 (PRD P-O3·P-O4)
 

@@ -14,7 +14,7 @@
 
 | 계층 | 테이블 | 컬럼 수 | 설명 |
 |---|---|---|---|
-| 원천 | `raw.collect_job` | 16 | 수집 단위 로그. 단위 = (API 종류 6종, 시군구, 계약년월), 1 job = 1 스냅샷 |
+| 원천 | `raw.collect_job` | 17 | 수집 단위 로그. 단위 = (API 종류 6종, 시군구, 계약년월), 1 job = 1 스냅샷 |
 | 원천 | `raw.collect_request` | 14 | 수집 요청. 수동·정기 수집 모두 이 테이블에 등록되고 batch 폴링이 1건씩 실행한다. 단위 = 종류 × 구 × 월 |
 | 원천 | `raw.molit_apt_rent_raw` | 29 | 국토교통부(MOLIT) 아파트 전월세 실거래가 원본 (RTMSDataSvcAptRent). API 필드 1:1, 받은 값 그대로 |
 | 원천 | `raw.molit_apt_trade_raw` | 24 | 국토교통부(MOLIT) 아파트 매매 실거래가 원본 (RTMSDataSvcAptTrade). API 필드 1:1, 받은 값 그대로 |
@@ -164,6 +164,7 @@ erDiagram
         timestamptz finished_at "수집 종료 시각"
         timestamptz core_applied_at "core 반영 시각 (NULL 이면 미반영)"
         bigint collect_request_id FK "이 단위를 실행한 수집 요청 ID (V21 이전 행은 NULL)"
+        integer core_loaded_count "core 적재 건수. NULL 이면 미반영이거나, 단위의 최신 job 이 아니라 반영 표시만 한 job"
     }
     raw_collect_request["raw.collect_request"] {
         bigint collect_request_id PK "수집 요청 ID (API requestId)"

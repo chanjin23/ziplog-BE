@@ -1,0 +1,418 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<!-- 2단계 정제 raw → core (SDD-003 §10). 변환 규칙은 §10.4.
+     문자열 → 숫자·날짜는 CASE 로 형식을 먼저 확인한 뒤 캐스팅한다 (D21: AND 는 평가 순서를 보장하지 않는다).
+     ${} 는 MolitApiType 이 정한 테이블·컬럼명에만 쓴다 -->
+<mapper namespace="com.ziplog.batch.collect.mapper.CoreApplyMapper">
+
+    <resultMap id="collectUnit" type="CollectUnit">
+        <constructor>
+            <arg column="api_type" javaType="com.ziplog.batch.collect.client.MolitApiType"/>
+            <arg column="lawd_cd" javaType="string"/>
+            <arg column="deal_ymd" javaType="java.time.YearMonth" typeHandler="YearMonthTypeHandler"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="coreApplyTarget" type="CoreApplyTarget">
+        <constructor>
+            <arg column="collect_job_id" javaType="_long"/>
+            <arg column="loaded_count" javaType="_int"/>
+            <arg column="applied" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+
+    <!-- ===== 변환식 (property col = raw 컬럼 식) ===== -->
+
+    <!-- 공백 → NULL -->
+    <sql id="toText">NULLIF(trim(${col}), '')</sql>
+
+    <!-- 콤마 포함 만원 금액 → BIGINT -->
+    <sql id="toAmount">
+        CASE WHEN trim(${col}) ~ '^[0-9][0-9,]{0,17}$'
+             THEN replace(trim(${col}), ',', '')::bigint
+        END
+    </sql>
+
+    <!-- 정수 (층은 음수 = 지하) → SMALLINT -->
+    <sql id="toSmallint">
+        CASE WHEN trim(${col}) ~ '^-?[0-9]{1,4}$'
+             THEN trim(${col})::smallint
+        END
+    </sql>
+
+    <!-- 전용면적 → NUMERIC(8,2), 둘째 자리 반올림 (SDD-002 O4) -->
+    <sql id="toArea">
+        CASE WHEN trim(${col}) ~ '^[0-9]{1,6}(\.[0-9]+)?$'
+             THEN round(trim(${col})::numeric, 2)
+        END
+    </sql>
+
+    <!-- yy.MM.dd → DATE (20yy). 없는 날짜(2월 30일 등)는 NULL -->
+    <sql id="toYyDate">
+        CASE WHEN trim(${col}) ~ '^[0-9]{2}\.(0[1-9]|1[0-2])\.(0[1-9]|[12][0-9]|3[01])$'
+             THEN CASE WHEN substr(trim(${col}), 7, 2)::int
+                            &lt;= extract(DAY FROM make_date(2000 + substr(trim(${col}), 1, 2)::int
+                                                         , substr(trim(${col}), 4, 2)::int, 1)
+                                                + interval '1 month - 1 day')
+                       THEN make_date(2000 + substr(trim(${col}), 1, 2)::int
+                                    , substr(trim(${col}), 4, 2)::int
+                                    , substr(trim(${col}), 7, 2)::int)
+                  END
+        END
+    </sql>
+
+    <!-- yy.MM → '20yyMM' -->
+    <sql id="toYyMm">
+        CASE WHEN trim(${col}) ~ '^[0-9]{2}\.(0[1-9]|1[0-2])$'
+             THEN '20' || substr(trim(${col}), 1, 2) || substr(trim(${col}), 4, 2)
+        END
+    </sql>
+
+    <!-- dealYear + dealMonth + dealDay → DATE. 없는 날짜는 NULL -->
+    <sql id="toDealDate">
+        CASE WHEN trim(r.deal_year) ~ '^(19|20)[0-9]{2}$'
+              AND trim(r.deal_month) ~ '^(0?[1-9]|1[0-2])$'
+              AND trim(r.deal_day) ~ '^(0?[1-9]|[12][0-9]|3[01])$'
+             THEN CASE WHEN trim(r.deal_day)::int
+                            &lt;= extract(DAY FROM make_date(trim(r.deal_year)::int, trim(r.deal_month)::int, 1)
+                                                + interval '1 month - 1 day')
+                       THEN make_date(trim(r.deal_year)::int, trim(r.deal_month)::int, trim(r.deal_day)::int)
+                  END
+        END
+    </sql>
+
+    <!-- ===== 대상 job 의 raw 를 core 컬럼으로 바꾼 행 (§10.4) ===== -->
+    <sql id="parsedSource">
+        SELECT r.raw_id
+             , r.item_no
+             , trim(r.sgg_cd) AS raw_sgg_cd
+             , <include refid="toText"><property name="col" value="r.umd_nm"/></include> AS umd_nm
+             , <include refid="toText"><property name="col" value="r.${unit.apiType.buildingNameColumn}"/></include> AS building_nm
+             , COALESCE(trim(r.jibun), '') AS jibun
+             , <include refid="toDealDate"/> AS deal_date
+             , <include refid="toArea"><property name="col" value="r.exclu_use_ar"/></include> AS exclu_use_ar
+             , <include refid="toSmallint"><property name="col" value="r.floor"/></include> AS floor
+             , <include refid="toSmallint"><property name="col" value="r.build_year"/></include> AS build_year
+        <choose>
+            <when test="unit.apiType.trade">
+             , <include refid="toAmount"><property name="col" value="r.deal_amount"/></include> AS deal_amount
+             , <include refid="toText"><property name="col" value="r.dealing_gbn"/></include> AS dealing_gbn
+             , <include refid="toText"><property name="col" value="r.sler_gbn"/></include> AS sler_gbn
+             , <include refid="toText"><property name="col" value="r.buyer_gbn"/></include> AS buyer_gbn
+             , <include refid="toText"><property name="col" value="r.estate_agent_sgg_nm"/></include> AS estate_agent_sgg_nm
+             <choose>
+                 <when test="unit.apiType.houseType == 'OFFICETEL'">
+             , NULL::date AS rgst_date
+                 </when>
+                 <otherwise>
+             , <include refid="toYyDate"><property name="col" value="r.rgst_date"/></include> AS rgst_date
+                 </otherwise>
+             </choose>
+             , COALESCE(trim(r.cdeal_type) = 'O', FALSE) AS is_canceled
+             , <include refid="toYyDate"><property name="col" value="r.cdeal_day"/></include> AS cancel_date
+             <choose>
+                 <when test="unit.apiType.houseType == 'APT'">
+             , <include refid="toText"><property name="col" value="r.apt_dong"/></include> AS apt_dong
+             , COALESCE(trim(r.land_leasehold_gbn) = 'Y', FALSE) AS is_land_leasehold
+                 </when>
+                 <otherwise>
+             , NULL::varchar AS apt_dong
+             , NULL::boolean AS is_land_leasehold
+                 </otherwise>
+             </choose>
+            </when>
+            <otherwise>
+             , <include refid="toAmount"><property name="col" value="r.deposit"/></include> AS deposit
+             , <include refid="toAmount"><property name="col" value="r.monthly_rent"/></include> AS monthly_rent
+             , CASE trim(r.contract_type)
+                    WHEN '신규' THEN 'NEW'
+                    WHEN '갱신' THEN 'RENEWAL'
+               END AS contract_type
+             , <include refid="toYyMm"><property name="col" value="CASE WHEN r.contract_term LIKE '%~%' THEN split_part(r.contract_term, '~', 1) END"/></include> AS contract_start_ym
+             , <include refid="toYyMm"><property name="col" value="CASE WHEN r.contract_term LIKE '%~%' THEN split_part(r.contract_term, '~', 2) END"/></include> AS contract_end_ym
+             , CASE WHEN trim(r.use_rr_right) = '사용' THEN TRUE
+                    WHEN NULLIF(trim(r.contract_type), '') IS NOT NULL THEN FALSE
+               END AS is_rr_right_used
+             , <include refid="toAmount"><property name="col" value="r.pre_deposit"/></include> AS pre_deposit
+             , <include refid="toAmount"><property name="col" value="r.pre_monthly_rent"/></include> AS pre_monthly_rent
+             <choose>
+                 <when test="unit.apiType.houseType == 'APT'">
+             , <include refid="toText"><property name="col" value="r.apt_seq"/></include> AS apt_seq
+             , <include refid="toText"><property name="col" value="r.road_nm"/></include> AS road_nm
+                 </when>
+                 <otherwise>
+             , NULL::varchar AS apt_seq
+             , NULL::varchar AS road_nm
+                 </otherwise>
+             </choose>
+            </otherwise>
+        </choose>
+          FROM ${unit.apiType.rawTable} r
+         WHERE r.collect_job_id = #{collectJobId}
+    </sql>
+
+    <!-- 넣을 수 있는 행 (§10.4 "행 제외" 규칙). 다른 달 거래는 교체 범위 밖에 남으므로 뺀다 -->
+    <sql id="validRow">
+           s.raw_sgg_cd = #{unit.lawdCd}
+       AND s.umd_nm IS NOT NULL
+       AND s.building_nm IS NOT NULL
+       AND s.deal_date IS NOT NULL
+       AND to_char(s.deal_date, 'YYYYMM') = #{unit.dealYmd}
+       AND s.exclu_use_ar IS NOT NULL
+        <choose>
+            <when test="unit.apiType.trade">
+       AND s.deal_amount IS NOT NULL
+            </when>
+            <otherwise>
+       AND s.deposit IS NOT NULL
+       AND s.monthly_rent IS NOT NULL
+            </otherwise>
+        </choose>
+    </sql>
+
+    <!-- 건물 자연키 조인 (SDD-002 D5) -->
+    <sql id="joinBuilding">
+          JOIN core.building b
+            ON b.house_type = #{unit.apiType.houseType}
+           AND b.sgg_cd = #{unit.lawdCd}
+           AND b.umd_nm = s.umd_nm
+           AND b.jibun = s.jibun
+           AND b.building_nm = s.building_nm
+    </sql>
+
+    <!-- ===== 단위 선택 ===== -->
+
+    <select id="findNextPendingUnit" resultMap="collectUnit" flushCache="true">
+        SELECT api_type
+             , lawd_cd
+             , deal_ymd
+          FROM raw.collect_job
+         WHERE status = 'SUCCESS'
+           AND core_applied_at IS NULL
+        <if test="after != null">
+           AND (api_type, lawd_cd, deal_ymd) &gt; (#{after.apiType}, #{after.lawdCd}, #{after.dealYmd})
+        </if>
+         ORDER BY api_type, lawd_cd, deal_ymd
+         LIMIT 1
+    </select>
+
+    <select id="findLatestSuccessJob" resultMap="coreApplyTarget" flushCache="true">
+        SELECT collect_job_id
+             , COALESCE(loaded_count, 0) AS loaded_count
+             , core_applied_at IS NOT NULL AS applied
+          FROM raw.collect_job
+         WHERE api_type = #{unit.apiType}
+           AND lawd_cd = #{unit.lawdCd}
+           AND deal_ymd = #{unit.dealYmd}
+           AND status = 'SUCCESS'
+         ORDER BY finished_at DESC NULLS LAST, collect_job_id DESC
+         LIMIT 1
+    </select>
+
+    <!-- ===== 단위 반영 (§10.3) ===== -->
+
+    <!-- 자연키별 한 행(item_no 최소). apt_seq 는 넣지 않는다: ON CONFLICT 는 자연키 하나만 처리한다 -->
+    <insert id="upsertBuildings">
+        INSERT INTO core.building (
+               house_type
+             , sgg_cd
+             , umd_nm
+             , bjd_cd
+             , jibun
+             , building_nm
+             , build_year
+             , first_seen_ym
+             , last_seen_ym
+        )
+        SELECT DISTINCT ON (s.umd_nm, s.jibun, s.building_nm)
+               #{unit.apiType.houseType}
+             , #{unit.lawdCd}
+             , s.umd_nm
+             , ld.bjd_cd
+             , s.jibun
+             , s.building_nm
+             , s.build_year
+             , #{unit.dealYmd}
+             , #{unit.dealYmd}
+          FROM (<include refid="parsedSource"/>) s
+          LEFT JOIN core.legal_dong ld
+            ON ld.level = 'UMD'
+           AND ld.sgg_cd = #{unit.lawdCd}
+           AND ld.umd_nm = s.umd_nm
+         WHERE <include refid="validRow"/>
+         ORDER BY s.umd_nm, s.jibun, s.building_nm, s.item_no
+        ON CONFLICT (house_type, sgg_cd, umd_nm, jibun, building_nm) DO UPDATE
+           SET bjd_cd = COALESCE(core.building.bjd_cd, EXCLUDED.bjd_cd)
+             , build_year = COALESCE(core.building.build_year, EXCLUDED.build_year)
+             , first_seen_ym = LEAST(core.building.first_seen_ym, EXCLUDED.first_seen_ym)
+             , last_seen_ym = GREATEST(core.building.last_seen_ym, EXCLUDED.last_seen_ym)
+             , updated_at = now()
+    </insert>
+
+    <!-- APT_RENT 만. apt_seq 는 다른 건물이 이미 쓰거나, 단위 안에서 한 값이 여러 자연키에 나오면 채우지 않는다 (UNIQUE) -->
+    <update id="fillAptSeqAndRoadNm">
+          WITH src AS (
+               SELECT DISTINCT ON (s.umd_nm, s.jibun, s.building_nm)
+                      s.umd_nm
+                    , s.jibun
+                    , s.building_nm
+                    , s.apt_seq
+                    , s.road_nm
+                 FROM (<include refid="parsedSource"/>) s
+                WHERE <include refid="validRow"/>
+                ORDER BY s.umd_nm, s.jibun, s.building_nm, s.item_no
+               )
+             , unique_seq AS (
+               SELECT apt_seq
+                 FROM src
+                WHERE apt_seq IS NOT NULL
+                GROUP BY apt_seq
+               HAVING count(*) = 1
+               )
+        UPDATE core.building b
+           SET apt_seq = CASE WHEN b.apt_seq IS NULL
+                               AND src.apt_seq IN (SELECT apt_seq FROM unique_seq)
+                               AND NOT EXISTS (SELECT 1 FROM core.building x WHERE x.apt_seq = src.apt_seq)
+                              THEN src.apt_seq
+                              ELSE b.apt_seq
+                         END
+             , road_nm = COALESCE(b.road_nm, src.road_nm)
+             , updated_at = now()
+          FROM src
+         WHERE b.house_type = 'APT'
+           AND b.sgg_cd = #{unit.lawdCd}
+           AND b.umd_nm = src.umd_nm
+           AND b.jibun = src.jibun
+           AND b.building_nm = src.building_nm
+           AND ((b.apt_seq IS NULL AND src.apt_seq IS NOT NULL) OR (b.road_nm IS NULL AND src.road_nm IS NOT NULL))
+    </update>
+
+    <!-- 교체 단위 (house_type, 구, 월) (SDD-002 D11) -->
+    <delete id="deleteCore">
+        DELETE FROM ${unit.apiType.coreTable}
+         WHERE house_type = #{unit.apiType.houseType}
+           AND sgg_cd = #{unit.lawdCd}
+           AND deal_date &gt;= to_date(#{unit.dealYmd}, 'YYYYMM')
+           AND deal_date &lt; (to_date(#{unit.dealYmd}, 'YYYYMM') + interval '1 month')::date
+    </delete>
+
+    <insert id="insertTrades">
+        INSERT INTO core.trade (
+               building_id
+             , house_type
+             , sgg_cd
+             , umd_nm
+             , bjd_cd
+             , deal_ym
+             , deal_date
+             , deal_amount
+             , exclu_use_ar
+             , floor
+             , build_year
+             , dealing_gbn
+             , sler_gbn
+             , buyer_gbn
+             , estate_agent_sgg_nm
+             , rgst_date
+             , is_canceled
+             , cancel_date
+             , apt_dong
+             , is_land_leasehold
+             , collect_job_id
+             , raw_id
+        )
+        SELECT b.building_id
+             , b.house_type
+             , b.sgg_cd
+             , s.umd_nm
+             , b.bjd_cd
+             , #{unit.dealYmd}
+             , s.deal_date
+             , s.deal_amount
+             , s.exclu_use_ar
+             , s.floor
+             , s.build_year
+             , s.dealing_gbn
+             , s.sler_gbn
+             , s.buyer_gbn
+             , s.estate_agent_sgg_nm
+             , s.rgst_date
+             , s.is_canceled
+             , s.cancel_date
+             , s.apt_dong
+             , s.is_land_leasehold
+             , #{collectJobId}
+             , s.raw_id
+          FROM (<include refid="parsedSource"/>) s
+        <include refid="joinBuilding"/>
+         WHERE <include refid="validRow"/>
+    </insert>
+
+    <insert id="insertRents">
+        INSERT INTO core.rent (
+               building_id
+             , house_type
+             , sgg_cd
+             , umd_nm
+             , bjd_cd
+             , deal_ym
+             , deal_date
+             , rent_type
+             , deposit
+             , monthly_rent
+             , exclu_use_ar
+             , floor
+             , build_year
+             , contract_type
+             , contract_start_ym
+             , contract_end_ym
+             , is_rr_right_used
+             , pre_deposit
+             , pre_monthly_rent
+             , collect_job_id
+             , raw_id
+        )
+        SELECT b.building_id
+             , b.house_type
+             , b.sgg_cd
+             , s.umd_nm
+             , b.bjd_cd
+             , #{unit.dealYmd}
+             , s.deal_date
+             , CASE WHEN s.monthly_rent = 0 THEN 'JEONSE' ELSE 'WOLSE' END
+             , s.deposit
+             , s.monthly_rent
+             , s.exclu_use_ar
+             , s.floor
+             , s.build_year
+             , s.contract_type
+             , s.contract_start_ym
+             , s.contract_end_ym
+             , s.is_rr_right_used
+             , s.pre_deposit
+             , s.pre_monthly_rent
+             , #{collectJobId}
+             , s.raw_id
+          FROM (<include refid="parsedSource"/>) s
+        <include refid="joinBuilding"/>
+         WHERE <include refid="validRow"/>
+    </insert>
+
+    <update id="markApplied">
+        UPDATE raw.collect_job
+           SET core_applied_at = now()
+             , core_loaded_count = #{coreLoadedCount}
+         WHERE collect_job_id = #{collectJobId}
+    </update>
+
+    <update id="markSuperseded">
+        UPDATE raw.collect_job
+           SET core_applied_at = now()
+         WHERE api_type = #{unit.apiType}
+           AND lawd_cd = #{unit.lawdCd}
+           AND deal_ymd = #{unit.dealYmd}
+           AND status = 'SUCCESS'
+           AND core_applied_at IS NULL
+    </update>
+</mapper>
