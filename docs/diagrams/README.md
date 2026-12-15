@@ -7,6 +7,7 @@
 | 수집 배치는 이렇게 돈다 | [SDD-003](../sdd/003-collect-pipeline.md) | [`batch-pipeline.html`](batch-pipeline.html) |
 | 조회 API 는 이렇게 응답한다 | [SDD-004](../sdd/004-query-api.md) | [`api-request-flow.html`](api-request-flow.html) |
 | 수집 배치, 왜 이렇게 만들었나 (설계 결정·트레이드오프, 면접 대비) | SDD-001·003, TRD | [`batch-deep-dive.html`](batch-deep-dive.html) |
+| CollectUnitTasklet 은 이렇게 돈다 (collectStep 코드 따라가기) | SDD-003 D3·D4·D9 | [`collect-unit-tasklet.html`](collect-unit-tasklet.html) |
 
 - HTML 은 파일을 더블클릭해 브라우저로 연다. 그림마다 짧은 설명이 붙어 있다
 - 그림을 고칠 때는 HTML 을 고친 뒤 `python scripts/export_diagrams.py` 로 `svg/` 를 다시 만든다
@@ -31,6 +32,20 @@
 ### ③ 상태 변화
 
 ![수집 요청과 단위 기록의 상태](svg/batch-state.svg)
+
+### ④ CollectUnitTasklet 따라가기
+
+`execute()` 한 번에 단위 하나. 진행 위치는 `ExecutionContext` 의 `unitIndex`, 쓰기는 전부 `REQUIRES_NEW` 로 바로 커밋한다.
+
+![CollectUnitTasklet 의 반복 루프](svg/tasklet-loop.svg)
+
+![수집 요청을 단위 12개로 펼친 예](svg/tasklet-units.svg)
+
+![단위 하나를 수집하는 호출 순서](svg/tasklet-sequence.svg)
+
+![execute() 한 번의 트랜잭션 경계](svg/tasklet-tx.svg)
+
+![단위 수집 결과에 따른 처리](svg/tasklet-failure.svg)
 
 ---
 
