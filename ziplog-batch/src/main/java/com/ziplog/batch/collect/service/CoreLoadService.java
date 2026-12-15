@@ -53,9 +53,11 @@ public class CoreLoadService {
     private void loadInTransaction(CollectUnit unit) {
         // 대기 job 이 있는 단위라 SUCCESS job 이 반드시 있다
         CoreLoadTarget target = coreLoadMapper.findLatestSuccessJob(unit).orElseThrow();
+        // core 는 가장 최근 SUCCESS 스냅샷 하나로만 만든다. 이미 반영된 스냅샷이면 다시 넣지 않는다
         if (!target.applied()) {
             replace(unit, target);
         }
+        // 그보다 오래된 SUCCESS 스냅샷은 넣지 않고 반영 표시만 해서 대기 목록에서 뺀다
         int superseded = coreLoadMapper.markSuperseded(unit);
         if (superseded > 0) {
             log.info("[{}] 최신이 아닌 수집 job {}건은 반영 표시만 함", unit, superseded);
@@ -67,16 +69,21 @@ public class CoreLoadService {
         MolitApiType type = unit.apiType();
         long collectJobId = target.collectJobId();
 
+        // 1. 거래가 참조할 건물을 먼저 만든다 (자연키로 upsert)
         coreLoadMapper.upsertBuildings(unit, collectJobId);
+        // 2. 건물 일련번호(aptSeq)·도로명은 아파트 전월세 응답에만 있다
         if (type == MolitApiType.APT_RENT) {
             coreLoadMapper.fillAptSeqAndRoadNm(unit, collectJobId);
         }
+        // 3. (유형, 구, 월) 거래를 통째로 지우고 4. raw 를 변환해 다시 넣는다 (delete → insert 교체)
         coreLoadMapper.deleteCore(unit);
         int coreLoaded = type.isTrade()
                 ? coreLoadMapper.insertTrades(unit, collectJobId)
                 : coreLoadMapper.insertRents(unit, collectJobId);
+        // 5. 반영 표시 (core_applied_at). 여기까지 한 트랜잭션이라 반쯤 지워진 달이 보이지 않는다
         coreLoadMapper.markApplied(collectJobId, coreLoaded);
 
+        // 필수값이 비었거나 변환할 수 없는 행, 다른 달 거래는 INSERT … SELECT 에서 빠진다 (§10.4). 그 차이를 로그로
         int skipped = target.loadedCount() - coreLoaded;
         if (skipped > 0) {
             log.warn("[{}] raw {}건 → core {}건 (변환 불가 {}건 제외, collectJobId={})", unit, target.loadedCount(),

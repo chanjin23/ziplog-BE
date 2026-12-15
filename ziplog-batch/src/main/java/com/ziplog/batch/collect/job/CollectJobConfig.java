@@ -26,16 +26,18 @@ public class CollectJobConfig {
     private final JobRepository jobRepository;
     private final PlatformTransactionManager transactionManager;
 
+    // Step 빈이 두 개라 파라미터 이름(collectStep·coreLoadStep)으로 골라 주입된다 (-parameters 컴파일 옵션 필요)
     @Bean
     public Job collectJob(Step collectStep, Step coreLoadStep, CollectJobListener collectJobListener) {
         // collectStep 이 FAILED(한도 초과 등)면 coreLoadStep 은 돌지 않는다. 받은 단위는 다음 요청이 반영한다
         return new JobBuilder(JOB_NAME, jobRepository)
-                .listener(collectJobListener)
-                .start(collectStep)
-                .next(coreLoadStep)
+                .listener(collectJobListener)   // Job 앞뒤: 요청에 실행 id 기록 / DONE·FAILED 마감
+                .start(collectStep)             // 1단계 API → raw
+                .next(coreLoadStep)             // 2단계 raw → core (앞 Step 이 COMPLETED 일 때만)
                 .build();
     }
 
+    // Tasklet Step: execute() 가 CONTINUABLE 을 돌려주면 Step 트랜잭션을 커밋하고 다시 부른다
     @Bean
     public Step collectStep(CollectUnitTasklet collectUnitTasklet) {
         return new StepBuilder(STEP_NAME, jobRepository)

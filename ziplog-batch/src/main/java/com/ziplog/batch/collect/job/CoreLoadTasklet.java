@@ -34,8 +34,10 @@ public class CoreLoadTasklet implements Tasklet {
     @Override
     public RepeatStatus execute(StepContribution contribution, ChunkContext chunkContext) {
         ExecutionContext context = contribution.getStepExecution().getExecutionContext();
+        // 이번 요청 것만이 아니라 core 반영을 기다리는 단위 전부가 대상. 커서(마지막 단위) 다음 것을 하나 고른다
         Optional<CollectUnit> next = coreLoadService.findNextPendingUnit(fromCursor(context.getString(CURSOR, null)));
         if (next.isEmpty()) {
+            // 다 돌았다. 실패 단위가 있었으면 Step 을 실패시켜 요청이 FAILED 로 남게 한다
             int failed = context.getInt(FAILED_COUNT, 0);
             if (failed > 0) {
                 throw new GlobalException(ErrorCode.COLLECT_CORE_LOAD_FAILED, "정제 실패 단위 " + failed + "개");
@@ -44,9 +46,11 @@ public class CoreLoadTasklet implements Tasklet {
         }
 
         CollectUnit unit = next.get();
+        // 실패한 단위는 롤백돼 대기로 남는다. 세기만 하고 다음 단위로 간다
         if (!coreLoadService.load(unit)) {
             context.putInt(FAILED_COUNT, context.getInt(FAILED_COUNT, 0) + 1);
         }
+        // 실패한 단위도 커서는 지나간다. 안 그러면 같은 단위를 계속 다시 집는다
         context.putString(CURSOR, toCursor(unit));
         contribution.incrementWriteCount(1);
         return RepeatStatus.CONTINUABLE;
