@@ -2,8 +2,8 @@ package com.ziplog.batch.collect.service;
 
 import com.ziplog.batch.collect.client.MolitApiType;
 import com.ziplog.batch.collect.dto.CollectUnit;
-import com.ziplog.batch.collect.dto.CoreApplyTarget;
-import com.ziplog.batch.collect.mapper.CoreApplyMapper;
+import com.ziplog.batch.collect.dto.CoreLoadTarget;
+import com.ziplog.batch.collect.mapper.CoreLoadMapper;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,13 +18,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Slf4j
 @Service
-public class CoreApplyService {
+public class CoreLoadService {
 
-    private final CoreApplyMapper coreApplyMapper;
+    private final CoreLoadMapper coreLoadMapper;
     private final TransactionTemplate newTransaction;
 
-    public CoreApplyService(CoreApplyMapper coreApplyMapper, PlatformTransactionManager transactionManager) {
-        this.coreApplyMapper = coreApplyMapper;
+    public CoreLoadService(CoreLoadMapper coreLoadMapper, PlatformTransactionManager transactionManager) {
+        this.coreLoadMapper = coreLoadMapper;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -34,15 +34,15 @@ public class CoreApplyService {
      */
     @Transactional(readOnly = true)
     public Optional<CollectUnit> findNextPendingUnit(CollectUnit after) {
-        return coreApplyMapper.findNextPendingUnit(after);
+        return coreLoadMapper.findNextPendingUnit(after);
     }
 
     /**
      * @return 반영(또는 표시)에 성공하면 true. 실패하면 롤백하고 false — 단위는 대기로 남는다 (D23)
      */
-    public boolean apply(CollectUnit unit) {
+    public boolean load(CollectUnit unit) {
         try {
-            newTransaction.executeWithoutResult(status -> applyInTransaction(unit));
+            newTransaction.executeWithoutResult(status -> loadInTransaction(unit));
             return true;
         } catch (RuntimeException e) {
             log.error("[{}] core 반영 실패", unit, e);
@@ -50,32 +50,32 @@ public class CoreApplyService {
         }
     }
 
-    private void applyInTransaction(CollectUnit unit) {
+    private void loadInTransaction(CollectUnit unit) {
         // 대기 job 이 있는 단위라 SUCCESS job 이 반드시 있다
-        CoreApplyTarget target = coreApplyMapper.findLatestSuccessJob(unit).orElseThrow();
+        CoreLoadTarget target = coreLoadMapper.findLatestSuccessJob(unit).orElseThrow();
         if (!target.applied()) {
             replace(unit, target);
         }
-        int superseded = coreApplyMapper.markSuperseded(unit);
+        int superseded = coreLoadMapper.markSuperseded(unit);
         if (superseded > 0) {
             log.info("[{}] 최신이 아닌 수집 job {}건은 반영 표시만 함", unit, superseded);
         }
     }
 
     // building upsert → apt_seq·road_nm → core DELETE → INSERT … SELECT → 반영 표시 (§10.3)
-    private void replace(CollectUnit unit, CoreApplyTarget target) {
+    private void replace(CollectUnit unit, CoreLoadTarget target) {
         MolitApiType type = unit.apiType();
         long collectJobId = target.collectJobId();
 
-        coreApplyMapper.upsertBuildings(unit, collectJobId);
+        coreLoadMapper.upsertBuildings(unit, collectJobId);
         if (type == MolitApiType.APT_RENT) {
-            coreApplyMapper.fillAptSeqAndRoadNm(unit, collectJobId);
+            coreLoadMapper.fillAptSeqAndRoadNm(unit, collectJobId);
         }
-        coreApplyMapper.deleteCore(unit);
+        coreLoadMapper.deleteCore(unit);
         int coreLoaded = type.isTrade()
-                ? coreApplyMapper.insertTrades(unit, collectJobId)
-                : coreApplyMapper.insertRents(unit, collectJobId);
-        coreApplyMapper.markApplied(collectJobId, coreLoaded);
+                ? coreLoadMapper.insertTrades(unit, collectJobId)
+                : coreLoadMapper.insertRents(unit, collectJobId);
+        coreLoadMapper.markApplied(collectJobId, coreLoaded);
 
         int skipped = target.loadedCount() - coreLoaded;
         if (skipped > 0) {

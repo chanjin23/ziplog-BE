@@ -17,7 +17,7 @@ public enum ErrorCode {
     COLLECT_UNIT_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "COLLECT-002", "한 번에 요청할 수 있는 수집 범위를 넘었습니다."),
     COLLECT_REQUEST_OVERLAPPED(HttpStatus.CONFLICT, "COLLECT-003", "이미 진행 중인 수집 요청과 범위가 겹칩니다."),
     // batch 내부 전용 (HTTP 응답에 쓰지 않는다, SDD-003 D23)
-    COLLECT_APPLY_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "COLLECT-004", "core 반영에 실패한 수집 단위가 있습니다."),
+    COLLECT_CORE_LOAD_FAILED(HttpStatus.INTERNAL_SERVER_ERROR, "COLLECT-004", "core 반영에 실패한 수집 단위가 있습니다."),
 
     MOLIT_API_CALL_FAILED(HttpStatus.BAD_GATEWAY, "MOLIT-001", "실거래가 API 호출에 실패했습니다."),
     MOLIT_API_RESULT_ERROR(HttpStatus.BAD_GATEWAY, "MOLIT-002", "실거래가 API 가 오류 결과를 돌려줬습니다."),

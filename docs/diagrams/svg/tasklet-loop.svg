@@ -1,6 +1,6 @@
 <svg viewBox="0 0 1120 440" width="1120" height="440" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-loop-title tasklet-loop-desc">
         <title id="tasklet-loop-title">CollectUnitTasklet 의 반복 루프</title>
-        <desc id="tasklet-loop-desc">execute() 는 requestId 와 진행 위치를 읽고 단위 목록을 펼친 뒤, 남은 단위가 있으면 하나를 수집하고 진행 위치를 1 올려 CONTINUABLE 을 돌려준다. 남은 단위가 없으면 FINISHED 로 applyStep 에 넘긴다.</desc>
+        <desc id="tasklet-loop-desc">execute() 는 requestId 와 진행 위치를 읽고 단위 목록을 펼친 뒤, 남은 단위가 있으면 하나를 수집하고 진행 위치를 1 올려 CONTINUABLE 을 돌려준다. 남은 단위가 없으면 FINISHED 로 coreLoadStep 에 넘긴다.</desc>
         <style>
           .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
           .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
@@ -62,7 +62,7 @@
 
         <rect x="928" y="80" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <text x="1000" y="100" class="sn" text-anchor="middle">FINISHED</text>
-        <text x="1000" y="118" class="k" text-anchor="middle">→ applyStep</text>
+        <text x="1000" y="118" class="k" text-anchor="middle">→ coreLoadStep</text>
 
         <!-- 2행 -->
         <rect x="716" y="232" width="168" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>

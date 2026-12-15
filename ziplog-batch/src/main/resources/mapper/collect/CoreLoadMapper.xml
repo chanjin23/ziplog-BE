@@ -4,7 +4,7 @@
 <!-- 2단계 정제 raw → core (SDD-003 §10). 변환 규칙은 §10.4.
      문자열 → 숫자·날짜는 CASE 로 형식을 먼저 확인한 뒤 캐스팅한다 (D21: AND 는 평가 순서를 보장하지 않는다).
      ${} 는 MolitApiType 이 정한 테이블·컬럼명에만 쓴다 -->
-<mapper namespace="com.ziplog.batch.collect.mapper.CoreApplyMapper">
+<mapper namespace="com.ziplog.batch.collect.mapper.CoreLoadMapper">
 
     <resultMap id="collectUnit" type="CollectUnit">
         <constructor>
@@ -14,7 +14,7 @@
         </constructor>
     </resultMap>
 
-    <resultMap id="coreApplyTarget" type="CoreApplyTarget">
+    <resultMap id="coreLoadTarget" type="CoreLoadTarget">
         <constructor>
             <arg column="collect_job_id" javaType="_long"/>
             <arg column="loaded_count" javaType="_int"/>
@@ -197,7 +197,7 @@
          LIMIT 1
     </select>
 
-    <select id="findLatestSuccessJob" resultMap="coreApplyTarget" flushCache="true">
+    <select id="findLatestSuccessJob" resultMap="coreLoadTarget" flushCache="true">
         SELECT collect_job_id
              , COALESCE(loaded_count, 0) AS loaded_count
              , core_applied_at IS NOT NULL AS applied

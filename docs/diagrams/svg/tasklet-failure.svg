@@ -1,6 +1,6 @@
 <svg viewBox="0 0 1120 432" width="1120" height="432" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-failure-title tasklet-failure-desc">
         <title id="tasklet-failure-title">단위 수집 결과에 따른 처리</title>
-        <desc id="tasklet-failure-desc">정상이면 collect_job SUCCESS 후 다음 단위로 간다. 건수 불일치·결과 코드 오류·재시도 소진 같은 일반 실패는 collect_job FAILED 후 다음 단위로 간다. 일일 한도 초과는 collect_job FAILED 후 예외를 다시 던져 Step 과 Job 이 FAILED 가 되고 남은 단위와 applyStep 은 실행하지 않는다. 요청은 단위가 전부 SUCCESS 일 때만 DONE 이다.</desc>
+        <desc id="tasklet-failure-desc">정상이면 collect_job SUCCESS 후 다음 단위로 간다. 건수 불일치·결과 코드 오류·재시도 소진 같은 일반 실패는 collect_job FAILED 후 다음 단위로 간다. 일일 한도 초과는 collect_job FAILED 후 예외를 다시 던져 Step 과 Job 이 FAILED 가 되고 남은 단위와 coreLoadStep 은 실행하지 않는다. 요청은 단위가 전부 SUCCESS 일 때만 DONE 이다.</desc>
         <style>
           .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
           .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
@@ -75,7 +75,7 @@
         <rect x="752" y="292" width="168" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
         <text x="764" y="316" class="n">Step · Job 중단</text>
         <text x="764" y="336" class="s">MOLIT-003 다시 던짐</text>
-        <text x="764" y="352" class="s">남은 단위·applyStep 생략</text>
+        <text x="764" y="352" class="s">남은 단위·coreLoadStep 생략</text>
         <rect x="968" y="304" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
         <text x="1024" y="325" class="sn" text-anchor="middle">FAILED</text>
         <text x="1024" y="342" class="s" text-anchor="middle">원인 메시지</text>

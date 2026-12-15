@@ -404,7 +404,7 @@
         <text x="248" y="272" class="k">→ 오류 한 번에 FAILED 기록까지 롤백된다. 진행 중에도 RUNNING 이 밖에서 안 보이고, 실패 이유도 남지 않는다.</text>
 
         <line x1="48" y1="300" x2="992" y2="300" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="48" y="324" class="k">정제(applyStep)는 반대로 단위 하나를 한 트랜잭션으로 묶는다: building upsert → 그 달 DELETE → INSERT … SELECT → 반영 표시. 반쯤 지워진 달이 화면에 보이면 안 되기 때문.</text>
+        <text x="48" y="324" class="k">정제(coreLoadStep)는 반대로 단위 하나를 한 트랜잭션으로 묶는다: building upsert → 그 달 DELETE → INSERT … SELECT → 반영 표시. 반쯤 지워진 달이 화면에 보이면 안 되기 때문.</text>
       </svg>
     </div>
     <div class="two">
@@ -416,7 +416,7 @@ newTransaction.setPropagationBehavior(
       </div>
       <div>
         <p class="cap">정제: 단위 하나 = 트랜잭션 하나, 실패하면 그 단위만 롤백 (D19·D23)</p>
-<pre><span class="cm">// CoreApplyTasklet: execute() 1번 = 단위 1개, keyset 커서</span>
+<pre><span class="cm">// CoreLoadTasklet: execute() 1번 = 단위 1개, keyset 커서</span>
 <span class="cm">// 실패 단위는 대기로 남고, 커서는 그 단위를 지나간다</span>
 return <span class="hl">RepeatStatus.CONTINUABLE</span>;
 <span class="cm">// 끝에서 실패 단위가 있으면 COLLECT-004 → Job FAILED</span></pre>

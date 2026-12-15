@@ -92,7 +92,7 @@
         <rect x="720" y="320" width="168" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
         <rect x="728" y="328" width="44" height="12" rx="2" fill="none" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
         <text x="750" y="337" class="t" text-anchor="middle" fill="#bf4520">STEP 2</text>
-        <text x="804" y="366" class="n" text-anchor="middle">정제 applyStep</text>
+        <text x="804" y="366" class="n" text-anchor="middle">정제 coreLoadStep</text>
         <text x="804" y="384" class="s" text-anchor="middle">per unit · 1 tx</text>
 
         <rect x="944" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>

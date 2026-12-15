@@ -12,9 +12,9 @@ import com.ziplog.batch.collect.client.MolitPage;
 import com.ziplog.batch.collect.dto.CollectRequest;
 import com.ziplog.batch.collect.dto.CollectRequestCreateRequestDto;
 import com.ziplog.batch.collect.dto.CollectUnit;
-import com.ziplog.batch.collect.mapper.CoreApplyMapper;
+import com.ziplog.batch.collect.mapper.CoreLoadMapper;
 import com.ziplog.batch.collect.service.CollectRequestService;
-import com.ziplog.batch.collect.service.CoreApplyService;
+import com.ziplog.batch.collect.service.CoreLoadService;
 import com.ziplog.batch.support.IntegrationTestSupport;
 import java.math.BigDecimal;
 import java.sql.Date;
@@ -37,9 +37,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
- * 2단계 정제 applyStep 통합 테스트: 실제 PostgreSQL(테스트 DB) + API 클라이언트 목 (SDD-003 §10)
+ * 2단계 정제 coreLoadStep 통합 테스트: 실제 PostgreSQL(테스트 DB) + API 클라이언트 목 (SDD-003 §10)
  */
-class CoreApplyIntegrationTest extends IntegrationTestSupport {
+class CoreLoadIntegrationTest extends IntegrationTestSupport {
 
     private static final String GANGNAM = "11680";
     private static final String SONGPA = "11710";
@@ -48,7 +48,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
     @Autowired
     private CollectRequestService collectRequestService;
     @Autowired
-    private CoreApplyService coreApplyService;
+    private CoreLoadService coreLoadService;
     @Autowired
     private JobOperator jobOperator;
     @Autowired
@@ -59,7 +59,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
     @MockitoBean
     private MolitApiClient molitApiClient;
     @MockitoSpyBean
-    private CoreApplyMapper coreApplyMapper;
+    private CoreLoadMapper coreLoadMapper;
 
     @BeforeEach
     void cleanUp() {
@@ -73,7 +73,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
 
     @Test
     @DisplayName("6종 수집 후 변환 규칙대로 core 적재, 변환 불가 행 제외 : 성공")
-    void applyStep_success_allTypes() throws Exception {
+    void coreLoadStep_success_allTypes() throws Exception {
         // given
         stub(MolitApiType.APT_TRADE, GANGNAM,
                 item(MolitApiType.APT_TRADE, "umdNm", "대치동", "aptNm", "테스트아파트", "jibun", "100",
@@ -204,7 +204,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
 
     @Test
     @DisplayName("같은 단위를 다시 수집하면 최신 스냅샷으로 교체, 둘 다 대기면 최신만 반영 : 성공")
-    void applyStep_success_replaceWithLatest() throws Exception {
+    void coreLoadStep_success_replaceWithLatest() throws Exception {
         // given: 첫 수집 2건 → 재수집 1건
         stub(MolitApiType.APT_TRADE, GANGNAM, trade("10,000"), trade("20,000"));
         run(register(List.of("APT_TRADE"), List.of(GANGNAM)));
@@ -223,10 +223,10 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
         jdbcTemplate.update("DELETE FROM core.trade");
 
         // when
-        boolean applied = coreApplyService.apply(new CollectUnit(MolitApiType.APT_TRADE, GANGNAM, YearMonth.of(2024, 10)));
+        boolean loaded = coreLoadService.load(new CollectUnit(MolitApiType.APT_TRADE, GANGNAM, YearMonth.of(2024, 10)));
 
         // then: 최신 job 만 적재, 옛 job 은 표시만
-        assertThat(applied).isTrue();
+        assertThat(loaded).isTrue();
         assertThat(jdbcTemplate.queryForList("SELECT deal_amount FROM core.trade", Long.class))
                 .containsExactly(30000L);
         assertThat(jobCoreCounts()).containsExactly("null", "1");
@@ -236,7 +236,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
 
     @Test
     @DisplayName("아파트 교체가 같은 구·월의 빌라 거래를 지우지 않음 : 성공")
-    void applyStep_success_houseTypeIsolated() throws Exception {
+    void coreLoadStep_success_houseTypeIsolated() throws Exception {
         // given
         stub(MolitApiType.APT_TRADE, GANGNAM, trade("10,000"));
         stub(MolitApiType.RH_TRADE, GANGNAM, item(MolitApiType.RH_TRADE, "umdNm", "역삼동", "mhouseNm", "빌라A",
@@ -255,7 +255,7 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
 
     @Test
     @DisplayName("다른 건물이 이미 쓰는 aptSeq 는 채우지 않음 : 성공")
-    void applyStep_success_aptSeqConflict() throws Exception {
+    void coreLoadStep_success_aptSeqConflict() throws Exception {
         // given
         jdbcTemplate.update("""
                 INSERT INTO core.building (house_type, sgg_cd, umd_nm, jibun, building_nm, apt_seq,
@@ -276,12 +276,12 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
 
     @Test
     @DisplayName("한 단위 반영이 실패해도 다른 단위는 반영, 실패 단위는 대기로 남음 : 요청 FAILED")
-    void applyStep_fail_unitIsolated() throws Exception {
+    void coreLoadStep_fail_unitIsolated() throws Exception {
         // given
         stub(MolitApiType.APT_TRADE, GANGNAM, trade("10,000"));
         stub(MolitApiType.APT_TRADE, SONGPA, item(MolitApiType.APT_TRADE, "sggCd", SONGPA, "umdNm", "잠실동",
                 "aptNm", "잠실아파트", "dealAmount", "20,000", "excluUseAr", "84.97"));
-        doThrow(new IllegalStateException("테스트 실패")).when(coreApplyMapper)
+        doThrow(new IllegalStateException("테스트 실패")).when(coreLoadMapper)
                 .insertTrades(argThat(unit -> unit != null && SONGPA.equals(unit.lawdCd())), anyLong());
         CollectRequest request = register(List.of("APT_TRADE"), List.of(GANGNAM, SONGPA));
 
@@ -312,9 +312,9 @@ class CoreApplyIntegrationTest extends IntegrationTestSupport {
     void cursor_success_roundTrip() {
         CollectUnit unit = new CollectUnit(MolitApiType.OFFI_RENT, GANGNAM, YearMonth.of(2024, 3));
 
-        assertThat(CoreApplyTasklet.toCursor(unit)).isEqualTo("OFFI_RENT:11680:202403");
-        assertThat(CoreApplyTasklet.fromCursor(CoreApplyTasklet.toCursor(unit))).isEqualTo(unit);
-        assertThat(CoreApplyTasklet.fromCursor(null)).isNull();
+        assertThat(CoreLoadTasklet.toCursor(unit)).isEqualTo("OFFI_RENT:11680:202403");
+        assertThat(CoreLoadTasklet.fromCursor(CoreLoadTasklet.toCursor(unit))).isEqualTo(unit);
+        assertThat(CoreLoadTasklet.fromCursor(null)).isNull();
     }
 
     private CollectRequest register(List<String> types, List<String> sggCds) {
