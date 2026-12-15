@@ -135,6 +135,7 @@ docker compose up -d
 
 - 설계 문서: [SDD 목록](docs/sdd/README.md) — DB [001](docs/sdd/001-db-modeling.md)·[002](docs/sdd/002-housing-type-expansion.md), 수집 [003](docs/sdd/003-collect-pipeline.md)
 - ERD: [docs/erd/README.md](docs/erd/README.md)
+- 흐름 그림 (배치·API): [docs/diagrams/README.md](docs/diagrams/README.md)
 
 ## 프로젝트 구조
 
@@ -147,6 +148,7 @@ ziplog-BE
 │   ├── sdd/                             # 설계 문서 (SDD-001~)
 │   └── erd/README.md                    # Mermaid ERD (scripts/gen_erd.py 로 생성)
 ├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
+├── scripts/export_diagrams.py           # docs/diagrams/*.html → svg/ 추출
 ├── ziplog-db                            # Flyway 마이그레이션 SQL 만 (실행 코드 없음)
 │   └── src/main/resources/db/migration/V1__ ~ V21__*.sql
 ├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함

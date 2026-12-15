@@ -28,6 +28,8 @@
 
 ## 2. 실행 구조
 
+> 그림으로 보기: [`docs/diagrams/batch-pipeline.html`](../diagrams/batch-pipeline.html) (전체 흐름 · 단위 처리 순서 · 상태 변화), GitHub 에서는 [`docs/diagrams/README.md`](../diagrams/README.md)
+
 ```mermaid
 sequenceDiagram
     participant OP as 운영자 (실행 인자)

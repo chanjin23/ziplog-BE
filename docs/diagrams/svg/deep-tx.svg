@@ -1,0 +1,53 @@
+<svg viewBox="0 0 1040 336" width="1040" height="336" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="deep-tx-title deep-tx-desc">
+        <title id="deep-tx-title">수집 단계의 트랜잭션 경계 비교</title>
+        <desc id="deep-tx-desc">단계마다 바로 커밋하면 실패해도 진행 상태와 FAILED 기록이 남고, Step 트랜잭션 하나로 묶으면 실패 기록까지 롤백된다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="dt-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 채택 -->
+        <text x="48" y="60" class="e">ADOPTED · D4</text>
+        <text x="48" y="80" class="n">단계마다 바로 커밋</text>
+        <text x="48" y="98" class="k">REQUIRES_NEW</text>
+
+        <rect x="248" y="56" width="152" height="52" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="324" y="78" class="n" text-anchor="middle">RUNNING 기록</text>
+        <text x="324" y="96" class="s" text-anchor="middle">commit ✓</text>
+        <rect x="416" y="56" width="128" height="52" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="480" y="78" class="n" text-anchor="middle">페이지 1</text>
+        <text x="480" y="96" class="s" text-anchor="middle">commit ✓</text>
+        <rect x="560" y="56" width="128" height="52" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="624" y="78" class="n" text-anchor="middle">페이지 2</text>
+        <text x="624" y="96" class="s" text-anchor="middle">commit ✓</text>
+        <rect x="704" y="56" width="128" height="52" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="768" y="78" class="n" text-anchor="middle">페이지 3</text>
+        <text x="768" y="96" class="s" text-anchor="middle" style="fill:#bf4520">error ✗</text>
+        <rect x="848" y="56" width="144" height="52" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="920" y="78" class="n" text-anchor="middle">FAILED 기록</text>
+        <text x="920" y="96" class="s" text-anchor="middle">commit ✓</text>
+
+        <text x="248" y="136" class="k">→ 밖에서 RUNNING → FAILED 가 바로 보이고, 실패 이유가 남는다. 같은 단위를 다시 받으면 새 스냅샷이 옛것을 대신한다.</text>
+
+        <line x1="48" y1="164" x2="992" y2="164" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+
+        <!-- 기각 -->
+        <text x="48" y="196" class="e">REJECTED</text>
+        <text x="48" y="216" class="n">Step 트랜잭션 하나</text>
+        <text x="48" y="234" class="k">단위 전체를 묶음</text>
+
+        <rect x="248" y="192" width="744" height="52" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.30)" stroke-dasharray="4,3"/>
+        <text x="620" y="214" class="n" text-anchor="middle">RUNNING · 페이지 1 · 페이지 2 · 페이지 3 · FAILED 를 한 트랜잭션에</text>
+        <text x="620" y="232" class="s" text-anchor="middle">error → ROLLBACK ALL</text>
+        <text x="248" y="272" class="k">→ 오류 한 번에 FAILED 기록까지 롤백된다. 진행 중에도 RUNNING 이 밖에서 안 보이고, 실패 이유도 남지 않는다.</text>
+
+        <line x1="48" y1="300" x2="992" y2="300" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="324" class="k">정제(applyStep)는 반대로 단위 하나를 한 트랜잭션으로 묶는다: building upsert → 그 달 DELETE → INSERT … SELECT → 반영 표시. 반쯤 지워진 달이 화면에 보이면 안 되기 때문.</text>
+      </svg>
