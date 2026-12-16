@@ -1,0 +1,14 @@
+# 인증서 발급 전(첫 배포)에만 쓰는 설정 (SDD-005 D12). 80 에서 ACME 검증만 응답한다
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 503;
+    }
+}

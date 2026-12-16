@@ -1,0 +1,23 @@
+# 443 server 블록에서 include 한다 (SDD-005 D6)
+
+location /api/ {
+    limit_req zone=api_limit burst=20 nodelay;
+
+    proxy_pass http://api:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_cache api_cache;
+    proxy_cache_methods GET HEAD;
+    proxy_cache_valid 200 10m;
+    proxy_cache_lock on;                                  # 같은 요청이 몰리면 api 는 한 번만 호출
+    proxy_cache_use_stale error timeout updating http_502 http_503;
+    add_header X-Cache-Status $upstream_cache_status always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+}
+
+# 화면 API 외에는 열지 않는다 (batch actuator·DB 는 외부 포트 없음)
+location / {
+    return 404;
+}

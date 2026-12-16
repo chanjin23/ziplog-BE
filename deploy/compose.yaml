@@ -1,0 +1,94 @@
+# 운영 compose (SDD-005). 레포 루트에서 실행한다:
+#   적재만:      docker compose -f deploy/compose.yaml --env-file .env up -d --build db batch
+#   외부 공개:   docker compose -f deploy/compose.yaml --env-file .env --profile public up -d --build
+# 로컬 개발용 DB 는 루트 compose.yaml (TRD A14)
+name: ziplog
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ziplog
+      POSTGRES_USER: ${DB_USERNAME:-ziplog}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?.env 에 DB_PASSWORD 를 설정하세요}
+      TZ: Asia/Seoul
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d ziplog"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # Flyway migrate 주체 (TRD A9). 상주하며 수집 요청 폴링·04:00 정기 수집
+  batch:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { MODULE: ziplog-batch }
+    env_file: ../.env
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/ziplog
+      DB_USERNAME: ${DB_USERNAME:-ziplog}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JAVA_TOOL_OPTIONS: -Xmx384m
+    # Flyway 는 앱 기동 전에 끝난다 → health UP = 스키마 준비 완료. api 가 이걸 기다린다 (ddl-auto: validate)
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args: { MODULE: ziplog-api }
+    env_file: ../.env
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/ziplog
+      DB_USERNAME: ${DB_USERNAME:-ziplog}
+      DB_PASSWORD: ${DB_PASSWORD}
+      JAVA_TOOL_OPTIONS: -Xmx512m
+    depends_on:
+      batch: { condition: service_healthy }
+    restart: unless-stopped
+
+  # 외부 진입점 (SDD-005 D5·D6·D12). 80/443 을 직접 받는다. 응답 캐시 + IP 별 요청 제한
+  # 서버 443 은 tailscaled 가 tailnet IP 에 잡고 있어 0.0.0.0 으로 못 연다 → PUBLIC_BIND_IP 에 사설 IP 를 준다
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: [public]
+    environment:
+      DOMAIN: ${DOMAIN:-}               # 비어 있으면 40-ziplog-site.sh 가 기동을 거부한다
+    volumes:
+      - ./nginx/base.conf:/etc/nginx/conf.d/00-base.conf:ro
+      - ./nginx:/etc/nginx/ziplog:ro
+      - ./nginx/40-ziplog-site.sh:/docker-entrypoint.d/40-ziplog-site.sh:ro
+      - certbot-www:/var/www/certbot:ro
+      - letsencrypt:/etc/letsencrypt:ro
+    ports:
+      - "${PUBLIC_BIND_IP:-0.0.0.0}:80:80"
+      - "${PUBLIC_BIND_IP:-0.0.0.0}:443:443"
+    depends_on: [api]
+    restart: unless-stopped
+
+  # Let's Encrypt 인증서 갱신 (12시간마다 확인, 만료 30일 전 갱신). 첫 발급은 SDD-005 §5.1
+  certbot:
+    image: certbot/certbot:v3.3.0
+    profiles: [public]
+    volumes:
+      - certbot-www:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+    entrypoint: ["/bin/sh", "-c", "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"]
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  certbot-www:
+  letsencrypt:

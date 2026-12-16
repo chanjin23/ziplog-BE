@@ -4,7 +4,7 @@
 
 - 현재 단계: **DB 모델링 완료** (Flyway V1~V22, 주거 유형 통합 SDD-002), **Gradle 멀티모듈 전환 완료**, **수집(API → raw)·정제(raw → core) 구현** (SDD-003 1·2단계, `collectJob` = `collectStep → applyStep`). 조회 API(SDD-004) **MVP 화면 API 4.1~4.12 + `/api/meta` 구현 완료** (PR ①~④). 남은 것: 36개월 백필, 응답 시간 측정·캐시 결정, 구간 값 확정, 배포(SDD-005)
 - 스택: Java 21, Spring Boot 4.2 (Web MVC, Data JPA, Batch), MyBatis (batch), PostgreSQL 17, Flyway
-- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` / 조회 API `docs/sdd/004-query-api.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
+- 설계 문서: 요구사항 `docs/PRD.md` / 아키텍처 `docs/TRD.md` / API 명세 `docs/API.md` / DB `docs/sdd/001-db-modeling.md`(raw·법정동) + `docs/sdd/002-housing-type-expansion.md`(유형 통합 core) / 수집 `docs/sdd/003-collect-pipeline.md` / 조회 API `docs/sdd/004-query-api.md` / 배포 `docs/sdd/005-deploy.md` (각 SDD 의 결정 D1~, 열린 이슈 O1~) / 모듈 구조 `docs/sdd/006-multi-module.md` / ERD `docs/erd/README.md` / 실행 가이드 `README.md`
 
 ## 명령어
 
@@ -15,6 +15,7 @@ docker compose up -d                                              # PostgreSQL �
 ./gradlew :ziplog-api:bootRun                                     # API 앱 실행, migrate 안 함 (Windows: .\gradlew.bat)
 ./gradlew build                                                   # 전체 모듈 빌드 + 테스트 (DB 기동 필요. batch·api 테스트는 ziplog_batch_test·ziplog_api_test DB 를 자동 생성해 쓴다)
 docker exec -it ziplog-db psql -U ziplog -d ziplog                # DB 접속
+docker compose -f deploy/compose.yaml --env-file .env up -d --build db batch  # 운영 서버 적재 전용. 외부 공개는 --profile public (SDD-005)
 python scripts/gen_erd.py                                         # docs/erd 재생성 (DB 기동 + 마이그레이션 적용 상태)
 ```
 
