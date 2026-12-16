@@ -1,0 +1,107 @@
+<svg viewBox="0 0 1120 640" width="1120" height="640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-sequence-title tasklet-sequence-desc">
+        <title id="tasklet-sequence-title">단위 하나를 수집하는 호출 순서</title>
+        <desc id="tasklet-sequence-desc">Tasklet 이 CollectUnitService.collect 를 부르면 collect_job 을 RUNNING 으로 넣고, MolitApiClient 로 1페이지를 받아 totalCount 로 페이지 수를 정한 뒤, 페이지마다 raw 에 적재하고 마지막에 collect_job 을 SUCCESS 또는 FAILED 로 마감한다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .t{font:500 7px 'Geist Mono',ui-monospace,monospace;letter-spacing:.08em}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="ts-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="ts-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="ts-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 생명선 -->
+        <line x1="120" y1="80" x2="120" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="340" y1="80" x2="340" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="560" y1="80" x2="560" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="780" y1="80" x2="780" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="1000" y1="80" x2="1000" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+
+        <!-- 페이지 루프 -->
+        <rect x="200" y="344" width="880" height="152" rx="4" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="200" y="344" width="136" height="20" rx="2" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="210" y="358" class="e">LOOP · PAGE 1..N</text>
+        <text x="1072" y="488" class="l" text-anchor="end">N = ⌈totalCount ÷ 1000⌉</text>
+
+        <!-- 활성 구간 -->
+        <rect x="336" y="112" width="8" height="464" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+
+        <!-- 메시지 -->
+        <path d="M120 120 H335" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="228" y="112" class="s" text-anchor="middle">collect(unit, …)</text>
+
+        <path d="M344 160 H999" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="152" class="s" text-anchor="middle">insertJob → RUNNING · 새 tx</text>
+
+        <path d="M344 200 H559" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="192" class="s" text-anchor="middle">fetchPage(…, 1)</text>
+
+        <path d="M560 240 H779" fill="none" stroke="#2e5aa8" stroke-width="1" marker-end="url(#ts-arrow-link)"/>
+        <text x="670" y="232" class="s" text-anchor="middle" style="fill:#2e5aa8">GET pageNo=1 · 1000행</text>
+        <text x="792" y="232" class="k">타임아웃·5xx 면</text>
+        <text x="792" y="250" class="k">1s → 2s → 4s 재시도</text>
+
+        <path d="M780 280 H561" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="272" class="s" text-anchor="middle">XML</text>
+
+        <path d="M560 320 H345" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="312" class="s" text-anchor="middle">MolitPage · totalCount</text>
+
+        <path d="M344 384 H999" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#ts-arrow-accent)"/>
+        <text x="670" y="376" class="s" text-anchor="middle" style="fill:#bf4520">insertRawItems · 페이지 1개 = INSERT 1문장 · 새 tx</text>
+
+        <path d="M344 424 H559" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="416" class="s" text-anchor="middle">fetchPage(…, p+1)</text>
+        <text x="576" y="448" class="k">API 호출은 위와 같음</text>
+
+        <path d="M560 464 H345" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="456" class="s" text-anchor="middle">MolitPage</text>
+
+        <path d="M344 528 H999" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="520" class="s" text-anchor="middle">finishJob → SUCCESS · FAILED · 새 tx</text>
+
+        <path d="M336 568 H121" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="228" y="560" class="s" text-anchor="middle">"SUCCESS" · "FAILED"</text>
+
+        <!-- 참여자 -->
+        <rect x="32" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="120" y="54" class="n" text-anchor="middle">CollectUnitTasklet</text>
+        <text x="120" y="70" class="s" text-anchor="middle">execute()</text>
+
+        <rect x="252" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="340" y="54" class="n" text-anchor="middle">CollectUnitService</text>
+        <text x="340" y="70" class="s" text-anchor="middle">collect()</text>
+
+        <rect x="472" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="560" y="54" class="n" text-anchor="middle">MolitApiClient</text>
+        <text x="560" y="70" class="s" text-anchor="middle">fetchPage()</text>
+
+        <rect x="692" y="32" width="176" height="48" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="700" y="38" width="28" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="714" y="47" class="t" text-anchor="middle" fill="rgba(45,49,66,0.8)">EXT</text>
+        <text x="780" y="58" class="n" text-anchor="middle">국토교통부 API</text>
+        <text x="780" y="72" class="s" text-anchor="middle">XML</text>
+
+        <rect x="912" y="32" width="176" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1000" y="54" class="n" text-anchor="middle">PostgreSQL</text>
+        <text x="1000" y="70" class="s" text-anchor="middle">collect_job · molit_*_raw</text>
+
+        <!-- 범례 -->
+        <line x1="48" y1="604" x2="1072" y2="604" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="626" class="e">LEGEND</text>
+        <line x1="136" y1="622" x2="160" y2="622" stroke="#4f5d75" stroke-width="1"/>
+        <text x="168" y="626" class="k">호출</text>
+        <line x1="224" y1="622" x2="248" y2="622" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+        <text x="256" y="626" class="k">반환</text>
+        <line x1="312" y1="622" x2="336" y2="622" stroke="#2e5aa8" stroke-width="1"/>
+        <text x="344" y="626" class="k">HTTP 호출</text>
+        <line x1="432" y1="622" x2="456" y2="622" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="464" y="626" class="k">raw 적재</text>
+        <text x="560" y="626" class="k">새 tx = REQUIRES_NEW 로 그 자리에서 커밋</text>
+      </svg>

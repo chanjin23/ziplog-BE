@@ -28,6 +28,8 @@
 
 ## 2. 실행 구조
 
+> 그림으로 보기: [`docs/diagrams/batch-pipeline.html`](../diagrams/batch-pipeline.html) (전체 흐름 · 단위 처리 순서 · 상태 변화), GitHub 에서는 [`docs/diagrams/README.md`](../diagrams/README.md)
+
 ```mermaid
 sequenceDiagram
     participant OP as 운영자 (실행 인자)
@@ -320,15 +322,15 @@ sequenceDiagram
 
 | ID | 결정 | 근거 |
 |---|---|---|
-| D17 | 정제는 `collectJob` 의 두 번째 Step **`applyStep`**(Tasklet)이다. `collectStep` 이 COMPLETED 일 때만 돈다 (단위 FAILED 가 있어도 Step 은 COMPLETED, §5.3). 대상은 이번 요청 단위가 아니라 **반영 대기 단위 전부** | 수집 직후 화면에 반영되고 실행 경로가 하나다 (TRD A10). 한도 초과(D9)로 `collectStep` 이 FAILED 면 `applyStep` 을 건너뛰고, 그때까지 받은 단위는 다음 요청의 `applyStep` 이 반영한다 |
+| D17 | 정제는 `collectJob` 의 두 번째 Step **`coreLoadStep`**(Tasklet)이다. `collectStep` 이 COMPLETED 일 때만 돈다 (단위 FAILED 가 있어도 Step 은 COMPLETED, §5.3). 대상은 이번 요청 단위가 아니라 **반영 대기 단위 전부** | 수집 직후 화면에 반영되고 실행 경로가 하나다 (TRD A10). 한도 초과(D9)로 `collectStep` 이 FAILED 면 `coreLoadStep` 을 건너뛰고, 그때까지 받은 단위는 다음 요청의 `coreLoadStep` 이 반영한다 |
 | D18 | 반영 단위 = 수집 단위. 단위의 **최신 SUCCESS job**(`finished_at DESC, collect_job_id DESC`)만 core 에 교체 적재하고, 같은 단위의 다른 대기 job 은 `core_applied_at` 만 채운다(`core_loaded_count` NULL). 최신 SUCCESS 가 이미 반영돼 있으면 표시만 한다 | SDD-001 D5·§6. 옛 스냅샷이 새 스냅샷을 덮지 않는다 |
 | D19 | **단위 하나 = 트랜잭션 하나** (`REQUIRES_NEW`): building upsert → `apt_seq`·`road_nm` 채우기 → core DELETE → INSERT … SELECT → `collect_job` 반영 표시. `execute()` 한 번에 단위 하나, 진행 위치는 ExecutionContext 의 마지막 단위 키(keyset) | 교체가 원자적이라 화면이 반쯤 지워진 달을 보지 않는다. 실패한 단위는 대기로 남고 커서는 그 단위를 지나간다 |
 | D20 | 변환은 **SQL `INSERT … SELECT`** (MyBatis XML, D16). 변환식은 `<sql>` 조각으로 모아 6종이 함께 쓴다. **DB 함수는 만들지 않는다** | 행마다 Java 로 바꾸는 chunk 보다 빠르고 규칙이 SQL 한 곳에 모인다. 규칙을 바꿀 때 마이그레이션 없이 코드만 바꾼다 |
 | D21 | 문자열 → 숫자·날짜는 **`CASE` 로 형식을 먼저 확인한 뒤** 캐스팅한다. 필수 값(§10.4 "행 제외")이 변환 불가면 그 행을 넣지 않고, 선택 값은 NULL 로 넣는다 | PostgreSQL 은 `WHERE`·`AND` 의 평가 순서를 보장하지 않는다. 정규식 조건과 캐스팅을 `AND` 로 나란히 두면 잘못된 행에서 캐스팅 오류로 단위 전체가 실패한다. `CASE` 는 순서를 보장한다 |
 | D22 | `raw.collect_job.core_loaded_count`(V22)에 core 적재 건수를 남긴다. `loaded_count − core_loaded_count` = 변환 불가로 버린 행. 0 보다 크면 warn 로그 | 버린 행의 원문은 raw 에 남아 있어 다시 조회하면 된다. 행 단위 오류 테이블은 두지 않는다 |
-| D23 | 단위 반영 중 SQL 오류는 **그 단위만 롤백**하고 다음 단위로 간다. 실패 단위가 하나라도 있으면 Step 끝에서 `COLLECT-004` 예외 → Job FAILED → 요청 FAILED (`정제 실패 단위 N개`) | 수집 D8 과 같은 격리. 실패 단위는 대기로 남아 다음 `applyStep` 이 다시 시도한다 |
+| D23 | 단위 반영 중 SQL 오류는 **그 단위만 롤백**하고 다음 단위로 간다. 실패 단위가 하나라도 있으면 Step 끝에서 `COLLECT-004` 예외 → Job FAILED → 요청 FAILED (`정제 실패 단위 N개`) | 수집 D8 과 같은 격리. 실패 단위는 대기로 남아 다음 `coreLoadStep` 이 다시 시도한다 |
 | D24 | `core.building` 행은 지우지 않는다. 교체로 거래가 없어진 건물도 남긴다 | 자연키 마스터다 (SDD-002 D5). `buildingId` 가 바뀌지 않아야 화면 링크가 유지된다 |
-| D25 | 정제 규칙을 바꾸면 대상 단위 최신 SUCCESS job 의 `core_applied_at` 을 NULL 로 되돌린다 → 다음 `applyStep` 이 다시 적재한다. **재정제 전용 명령은 만들지 않는다** (O6) | raw 가 원본이라 core 는 언제든 다시 만든다 (SDD-001 D1). 다음 요청(늦어도 다음 날 04:00 정기 수집)에 반영된다 |
+| D25 | 정제 규칙을 바꾸면 대상 단위 최신 SUCCESS job 의 `core_applied_at` 을 NULL 로 되돌린다 → 다음 `coreLoadStep` 이 다시 적재한다. **재정제 전용 명령은 만들지 않는다** (O6) | raw 가 원본이라 core 는 언제든 다시 만든다 (SDD-001 D1). 다음 요청(늦어도 다음 날 04:00 정기 수집)에 반영된다 |
 
 ### 10.3 단위 반영 (트랜잭션 하나)
 
@@ -412,11 +414,11 @@ SDD-001 §5.2 에 반영하고 ERD 를 재생성한다.
 | 클래스 | 역할 |
 |---|---|
 | `MolitApiType` | `houseType`, `buildingNameColumn`, `trade`(매매 여부), `coreTable` 을 더한다 |
-| `CoreApplyMapper` + `mapper/collect/CoreApplyMapper.xml` | 반영 대기 단위 조회, building upsert, `apt_seq` 채우기, core DELETE·INSERT, 반영 표시. 변환식은 `<sql>` 조각 (D20) |
-| `CoreApplyService` | 단위 하나 반영 (§10.3). `REQUIRES_NEW` 트랜잭션, 실패하면 롤백 후 결과만 돌려준다 (D23) |
-| `CoreApplyTasklet` | `applyStep`. `execute()` 한 번에 단위 하나, keyset 커서, 끝에서 실패 단위 수 확인 (D19·D23) |
-| `CollectJobConfig` | `collectStep → applyStep` |
-| `ErrorCode.COLLECT_APPLY_FAILED` | `COLLECT-004` "core 반영에 실패한 수집 단위가 있습니다." (batch 내부, HTTP 응답에는 쓰지 않는다) |
+| `CoreLoadMapper` + `mapper/collect/CoreLoadMapper.xml` | 반영 대기 단위 조회, building upsert, `apt_seq` 채우기, core DELETE·INSERT, 반영 표시. 변환식은 `<sql>` 조각 (D20) |
+| `CoreLoadService` | 단위 하나 반영 (§10.3). `REQUIRES_NEW` 트랜잭션, 실패하면 롤백 후 결과만 돌려준다 (D23) |
+| `CoreLoadTasklet` | `coreLoadStep`. `execute()` 한 번에 단위 하나, keyset 커서, 끝에서 실패 단위 수 확인 (D19·D23) |
+| `CollectJobConfig` | `collectStep → coreLoadStep` |
+| `ErrorCode.COLLECT_CORE_LOAD_FAILED` | `COLLECT-004` "core 반영에 실패한 수집 단위가 있습니다." (batch 내부, HTTP 응답에는 쓰지 않는다) |
 
 ### 10.7 범위 밖
 
@@ -433,7 +435,7 @@ SDD-001 §5.2 에 반영하고 ERD 를 재생성한다.
 - [x] `:ziplog-batch:bootRun` 이 상주하고 `GET localhost:8081/actuator/health` 가 `UP`
 - [x] 로컬 실측: 강남구 2024-10 6종 요청 → `collect_job` 6행 SUCCESS, `loaded_count = total_count`, 신규 4종 건수가 SDD-002 §2.1 실측(44 / 581 / 86 / 289)과 같다 (§11.1)
 - [x] MyBatis 전환 (D16, 2026-12-14): batch 테스트 30개 통과. 로컬 실측 `--collect.request=APT_TRADE:11680:2024-10:2024-10` → 요청 DONE, `collect_job` SUCCESS 305/305건, `item_no` 1~305, 배열·`from_ym` 저장값 확인
-- [x] 2단계 정제 (§10): `CoreApplyIntegrationTest` 6개 (batch 테스트 36개 전부 통과). 6종 수집 → `applyStep` 후 core 행 수 = raw 행 수 − 버린 행, 변환 규칙별 값 (해제·등기일·없는 날짜·계약기간 3형식·지하층·공백 지번/`build_year`·JEONSE/WOLSE·NEW/RENEWAL·면적 반올림)
+- [x] 2단계 정제 (§10): `CoreLoadIntegrationTest` 6개 (batch 테스트 36개 전부 통과). 6종 수집 → `coreLoadStep` 후 core 행 수 = raw 행 수 − 버린 행, 변환 규칙별 값 (해제·등기일·없는 날짜·계약기간 3형식·지하층·공백 지번/`build_year`·JEONSE/WOLSE·NEW/RENEWAL·면적 반올림)
 - [x] 같은 단위를 두 번 수집하면 최신 스냅샷만 core 에 있고, 둘 다 대기면 옛 job 은 `core_applied_at` 만 채워진다 (재정제 D25 포함)
 - [x] APT 교체가 같은 구·월의 VILLA 행을 지우지 않는다
 - [x] 매매·전월세가 같은 자연키면 건물 행 하나를 쓰고, `apt_seq`·`road_nm` 이 채워진다. `apt_seq` 충돌 시 채우지 않는다. 같은 주소·이름의 오피스텔은 다른 건물
@@ -502,4 +504,4 @@ SDD-001 §5.2 에 반영하고 ERD 를 재생성한다.
 | O3 | 거래가 없는 달의 응답 (`resultCode=000, totalCount=0` 인지 다른 코드인지) | 아파트는 `000` / 0건 (SDD-001 §2) | 신규 4종을 작은 구·옛날 달로 확인 |
 | O4 | 전체 이력 백필 범위·일정 | 후속 (D12) | 화면에 장기 추이가 필요해질 때 |
 | O5 | 2단계 정제 설계 (§10) | **결정 (2026-12-14)**: D17~D25 | 종결 |
-| O6 | 재정제 전용 명령 (정제 규칙 변경 시 core 다시 만들기) | `core_applied_at` 을 NULL 로 되돌려 다음 `applyStep` 에 맡긴다 (D25) | 규칙 변경이 잦아지거나 즉시 반영이 필요해질 때 실행 인자 명령 추가 |
+| O6 | 재정제 전용 명령 (정제 규칙 변경 시 core 다시 만들기) | `core_applied_at` 을 NULL 로 되돌려 다음 `coreLoadStep` 에 맡긴다 (D25) | 규칙 변경이 잦아지거나 즉시 반영이 필요해질 때 실행 인자 명령 추가 |

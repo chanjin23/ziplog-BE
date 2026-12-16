@@ -31,8 +31,8 @@ SDD-006 멀티모듈 전환 → SDD-002 → SDD-003 → SDD-004 → SDD-005
 - [x] 수집 API 6종 (SDD-002 §6) → `MolitApiType` + StAX 범용 파서
 - [x] 구현: V21, `collectJob`, 강남구 실측 (§11.1)
 - [ ] 최근 36개월 백필 (실행 전 범위·호출 수 확인), 04:00 정기 수집 실동작 확인
-- [x] 2단계 정제 raw → core 설계 (SDD-003 §10) → `applyStep`, 단위별 SQL 교체 적재, `core_loaded_count` (D17~D25)
-- [x] 2단계 구현: V22, `applyStep`, 강남구 실측 (SDD-003 §11.2)
+- [x] 2단계 정제 raw → core 설계 (SDD-003 §10) → `coreLoadStep`, 단위별 SQL 교체 적재, `core_loaded_count` (D17~D25)
+- [x] 2단계 구현: V22, `coreLoadStep`, 강남구 실측 (SDD-003 §11.2)
 - [ ] 빌라·오피스텔 제공 시작월 측정, 전체 이력 백필 (SDD-003 O2·O4)
 - [ ] 적재 후 데이터 분포 확인 (PRD P-O3·P-O4)
 

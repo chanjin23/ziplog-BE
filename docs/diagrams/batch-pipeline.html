@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>수집 배치는 이렇게 돈다 · ziplog</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f5f5f5; --ink: #2d3142; --muted: #4f5d75; --soft: #5a6580;
+      --rule: rgba(45,49,66,0.12); --accent: #bf4520; --link: #2e5aa8;
+      --sans: 'Geist', 'Noto Sans KR', system-ui, sans-serif;
+      --serif: 'Instrument Serif', 'Noto Serif KR', serif;
+      --mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--sans); background: var(--paper); color: var(--ink); padding: 3.5rem 2rem 4rem; line-height: 1.7; }
+    .frame { max-width: 1200px; margin: 0 auto; }
+    .eyebrow { font-family: var(--mono); font-size: 0.7rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--serif); font-size: clamp(1.8rem, 2.6vw + 0.8rem, 2.4rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 1rem; }
+    .lead { max-width: 760px; font-size: 1rem; color: var(--muted); margin-bottom: 1.25rem; }
+    nav.toc { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 3rem; }
+    nav.toc a { font-size: 0.85rem; color: var(--ink); text-decoration: none; border: 1px solid var(--rule); background: #fff; border-radius: 4px; padding: 0.2rem 0.7rem; }
+    nav.toc a:hover { border-color: var(--muted); }
+    section { margin-bottom: 4rem; }
+    h2 { font-family: var(--serif); font-size: 1.6rem; font-weight: 400; letter-spacing: -0.01em; margin-bottom: 0.4rem; }
+    h2 .no { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.14em; color: var(--accent); vertical-align: middle; margin-right: 0.6rem; }
+    .desc { max-width: 760px; color: var(--muted); margin-bottom: 1.25rem; }
+    .chips { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1.25rem; font-size: 0.85rem; color: var(--soft); }
+    .chip { font-family: var(--sans); font-size: 0.82rem; color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 0.1rem 0.55rem; }
+    .chips .arrow { color: var(--muted); }
+    .diagram-container { width: 100%; overflow-x: auto; background: var(--paper); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 1.5rem 0; }
+    svg { width: 100%; display: block; }
+    ul.points { max-width: 820px; margin-top: 1.25rem; padding-left: 1.1rem; color: var(--ink); }
+    ul.points li { margin-bottom: 0.35rem; }
+    ul.points li::marker { color: var(--accent); }
+    code { font-family: var(--mono); font-size: 0.85em; background: rgba(45,49,66,0.06); border-radius: 3px; padding: 0.05rem 0.3rem; }
+    footer { border-top: 1px solid var(--rule); padding-top: 1rem; font-size: 0.85rem; color: var(--soft); }
+    footer a { color: var(--link); }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0 !important; } }
+  </style>
+</head>
+<body>
+<div class="frame">
+  <p class="eyebrow">ziplog-batch · SDD-003</p>
+  <h1>수집 배치는 이렇게 돈다</h1>
+  <p class="lead">
+    batch 는 계속 떠 있는 프로세스입니다. 수집 요청이 대기열에 쌓이면 1분마다 하나씩 꺼내서,
+    국토교통부 API 응답을 <b>raw 에 그대로 쌓고(STEP 1)</b>, 이어서 <b>core 로 정제해 바꿔 넣습니다(STEP 2)</b>.
+    화면 API 는 core 만 읽습니다.
+  </p>
+  <nav class="toc">
+    <a href="#overview">① 한눈에 보기</a>
+    <a href="#unit">② 단위 하나의 처리 순서</a>
+    <a href="#state">③ 상태 변화</a>
+    <a href="api-request-flow.html">조회 API 그림 →</a>
+  </nav>
+
+  <!-- ① 전체 흐름 -->
+  <section id="overview">
+    <h2><span class="no">01</span>한눈에 보기</h2>
+    <p class="desc">요청이 어디서 들어오고, 어떤 순서로 실행되고, 데이터가 어느 테이블로 흘러가는지.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1160 520" style="min-width:1160px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="batch-overview-title batch-overview-desc">
+        <title id="batch-overview-title">수집 배치 전체 흐름</title>
+        <desc id="batch-overview-desc">수동·정기 요청이 대기열에 쌓이고, 폴러가 collectJob 을 실행해 API 응답을 raw 에 적재한 뒤 core 로 정제한다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .t{font:500 7px 'Geist Mono',ui-monospace,monospace;letter-spacing:.08em}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+          .c{font:italic 400 15px 'Instrument Serif','Noto Serif KR',serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="bo-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="bo-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="bo-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 화살표 (상자보다 먼저) -->
+        <path d="M216 84 H236 A8 8 0 0 1 244 92 V104 A8 8 0 0 0 252 112 H271" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <path d="M216 164 H236 A8 8 0 0 0 244 156 V144 A8 8 0 0 1 252 136 H271" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <path d="M440 124 H495" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <rect x="452" y="104" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="468" y="113" class="l" text-anchor="middle">FIFO</text>
+        <path d="M580 156 V271" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <text x="590" y="216" class="l">START JOB</text>
+        <!-- collectJob 묶음 표시 -->
+        <path d="M272 284 V272 H888 V284" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <text x="272" y="262" class="k">collectJob · 요청 1건마다 1회, Step 두 개를 차례로</text>
+        <!-- 데이터 흐름 -->
+        <path d="M216 360 H271" fill="none" stroke="#2e5aa8" stroke-width="1" marker-end="url(#bo-arrow-link)"/>
+        <rect x="226" y="340" width="36" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="244" y="349" class="l" text-anchor="middle" style="fill:#2e5aa8">XML</text>
+        <path d="M440 360 H495" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <rect x="446" y="340" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="468" y="349" class="l" text-anchor="middle">INSERT</text>
+        <path d="M664 360 H719" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#bo-arrow)"/>
+        <rect x="670" y="340" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="692" y="349" class="l" text-anchor="middle">SELECT</text>
+        <path d="M888 360 H943" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#bo-arrow-accent)"/>
+        <rect x="892" y="340" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="916" y="349" class="l" text-anchor="middle" style="fill:#bf4520">REPLACE</text>
+
+        <!-- 1행: 요청 -->
+        <rect x="48" y="56" width="168" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="56" width="168" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="132" y="81" class="n" text-anchor="middle">수동 요청</text>
+        <text x="132" y="98" class="s" text-anchor="middle">--collect.request</text>
+
+        <rect x="48" y="136" width="168" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="136" width="168" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="132" y="161" class="n" text-anchor="middle">정기 수집</text>
+        <text x="132" y="178" class="s" text-anchor="middle">daily 04:00 · 3 months</text>
+
+        <rect x="272" y="92" width="168" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="272" y="92" width="168" height="64" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="356" y="119" class="n" text-anchor="middle">수집 요청 대기열</text>
+        <text x="356" y="137" class="s" text-anchor="middle">raw.collect_request</text>
+
+        <rect x="496" y="92" width="168" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="496" y="92" width="168" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="580" y="119" class="n" text-anchor="middle">폴러 · 1분마다</text>
+        <text x="580" y="137" class="s" text-anchor="middle">FOR UPDATE SKIP LOCKED</text>
+
+        <text x="720" y="118" class="c">요청은 한 번에 1건,</text>
+        <text x="720" y="140" class="c">들어온 순서대로 처리한다.</text>
+
+        <!-- 2행: 데이터 흐름 -->
+        <rect x="48" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="320" width="168" height="80" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="56" y="328" width="28" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="70" y="337" class="t" text-anchor="middle" fill="rgba(45,49,66,0.8)">EXT</text>
+        <text x="132" y="366" class="n" text-anchor="middle">국토교통부 API</text>
+        <text x="132" y="384" class="s" text-anchor="middle">6 APIs · XML</text>
+
+        <rect x="272" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="272" y="320" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="280" y="328" width="44" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="302" y="337" class="t" text-anchor="middle" fill="rgba(45,49,66,0.8)">STEP 1</text>
+        <text x="356" y="366" class="n" text-anchor="middle">수집 collectStep</text>
+        <text x="356" y="384" class="s" text-anchor="middle">per unit · retry ×3</text>
+
+        <rect x="496" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="496" y="320" width="168" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="504" y="328" width="28" height="12" rx="2" fill="none" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+        <text x="518" y="337" class="t" text-anchor="middle" fill="rgba(79,93,117,0.9)">RAW</text>
+        <text x="580" y="366" class="n" text-anchor="middle">원천 테이블</text>
+        <text x="580" y="384" class="s" text-anchor="middle">molit_*_raw ×6</text>
+
+        <rect x="720" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="720" y="320" width="168" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <rect x="728" y="328" width="44" height="12" rx="2" fill="none" stroke="rgba(191,69,32,0.40)" stroke-width="0.8"/>
+        <text x="750" y="337" class="t" text-anchor="middle" fill="#bf4520">STEP 2</text>
+        <text x="804" y="366" class="n" text-anchor="middle">정제 coreLoadStep</text>
+        <text x="804" y="384" class="s" text-anchor="middle">per unit · 1 tx</text>
+
+        <rect x="944" y="320" width="168" height="80" rx="6" fill="#f5f5f5"/>
+        <rect x="944" y="320" width="168" height="80" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="952" y="328" width="32" height="12" rx="2" fill="none" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+        <text x="968" y="337" class="t" text-anchor="middle" fill="rgba(79,93,117,0.9)">CORE</text>
+        <text x="1028" y="366" class="n" text-anchor="middle">정제 테이블</text>
+        <text x="1028" y="384" class="s" text-anchor="middle">building · trade · rent</text>
+
+        <text x="720" y="436" class="c">수집이 끝나면, 아직 반영 안 된 단위를</text>
+        <text x="720" y="458" class="c">전부 core 에 통째로 바꿔 넣는다.</text>
+
+        <!-- 범례 -->
+        <line x1="48" y1="480" x2="1112" y2="480" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="502" class="e">LEGEND</text>
+        <rect x="136" y="492" width="20" height="12" rx="3" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="164" y="502" class="k">요청 입력</text>
+        <rect x="264" y="492" width="20" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="292" y="502" class="k">실행 단계</text>
+        <rect x="392" y="492" width="20" height="12" rx="3" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="420" y="502" class="k">테이블</text>
+        <rect x="500" y="492" width="20" height="12" rx="3" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="528" y="502" class="k">외부 API</text>
+        <rect x="620" y="492" width="20" height="12" rx="3" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="648" y="502" class="k">핵심 단계</text>
+        <line x1="748" y1="498" x2="772" y2="498" stroke="#2e5aa8" stroke-width="1"/>
+        <text x="780" y="502" class="k">HTTP 호출</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li>요청은 두 곳에서 들어옵니다. 운영자의 수동 명령, 그리고 매일 04:00 정기 수집(최근 3개월, 매월 1일은 최근 12개월).</li>
+      <li>폴러가 1분마다 <code>PENDING</code> 요청을 1건 꺼내 <code>collectJob</code> 을 실행합니다. 요청 1건 = Job 1회, 한 번에 하나씩.</li>
+      <li><code>collectJob</code> 은 Step 두 개를 차례로 돕니다. <b>수집(API → raw)</b> 이 끝나야 <b>정제(raw → core)</b> 가 시작됩니다.</li>
+    </ul>
+  </section>
+
+  <!-- ② 단위 하나 -->
+  <section id="unit">
+    <h2><span class="no">02</span>단위 하나의 처리 순서</h2>
+    <p class="desc">요청은 "단위"로 쪼개져 하나씩 처리됩니다. 단위 = (데이터 종류, 구, 월).</p>
+    <div class="chips">
+      <span>단위 순서</span>
+      <span class="chip">종류 6종</span><span class="arrow">→</span>
+      <span class="chip">구 코드 오름차순</span><span class="arrow">→</span>
+      <span class="chip">월, 오래된 달부터</span>
+      <span>· 예: <code>APT_TRADE · 11680 · 2024-10</code></span>
+    </div>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 376" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="batch-unit-title batch-unit-desc">
+        <title id="batch-unit-title">단위 하나의 수집·정제 순서</title>
+        <desc id="batch-unit-desc">수집 Step 은 작업 기록, 첫 페이지 호출, 페이지별 적재, 결과 기록을 거치고, 정제 Step 은 한 트랜잭션 안에서 건물 upsert, 그 달 거래 삭제, 변환 적재, 반영 표시를 한다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .h{font:600 16px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+          .num{font:500 10px 'Geist Mono',ui-monospace,monospace;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="bu-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 정제 트랜잭션 영역 -->
+        <rect x="348" y="212" width="732" height="112" rx="8" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="348" y="204" class="k" style="fill:#bf4520">트랜잭션 하나 · 실패하면 이 단위만 롤백하고 다음 단위로 (REQUIRES_NEW)</text>
+
+        <!-- 화살표 -->
+        <path d="M332 84 H359" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M516 84 H543" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M700 84 H727" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M596 40 V28 A8 8 0 0 1 604 20 H640 A8 8 0 0 1 648 28 V39" fill="none" stroke="#4f5d75" stroke-dasharray="5,4" marker-end="url(#bu-arrow)"/>
+        <text x="658" y="26" class="l">PAGE 1..N</text>
+        <path d="M806 128 V148 A8 8 0 0 1 798 156 H262 A8 8 0 0 1 254 148 V129" fill="none" stroke="#4f5d75" stroke-dasharray="5,4" marker-end="url(#bu-arrow)"/>
+        <rect x="494" y="134" width="72" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="530" y="146" class="k" text-anchor="middle">다음 단위</text>
+
+        <path d="M332 268 H359" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M516 268 H543" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M700 268 H727" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M884 268 H911" fill="none" stroke="#4f5d75" marker-end="url(#bu-arrow)"/>
+        <path d="M990 312 V344 A8 8 0 0 1 982 352 H262 A8 8 0 0 1 254 344 V313" fill="none" stroke="#4f5d75" stroke-dasharray="5,4" marker-end="url(#bu-arrow)"/>
+        <rect x="584" y="330" width="72" height="16" rx="2" fill="#f5f5f5"/>
+        <text x="620" y="342" class="k" text-anchor="middle">다음 단위</text>
+
+        <!-- 레인 이름 -->
+        <text x="48" y="64" class="e">STEP 1</text>
+        <text x="48" y="88" class="h">수집</text>
+        <text x="48" y="108" class="s">API → raw</text>
+        <text x="48" y="248" class="e">STEP 2</text>
+        <text x="48" y="272" class="h">정제</text>
+        <text x="48" y="292" class="s">raw → core</text>
+
+        <!-- STEP 1 단계 -->
+        <rect x="176" y="40" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="188" y="60" class="num">01</text>
+        <text x="188" y="84" class="n">작업 기록 시작</text>
+        <text x="188" y="104" class="s">collect_job · RUNNING</text>
+
+        <rect x="360" y="40" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="372" y="60" class="num">02</text>
+        <text x="372" y="84" class="n">1페이지 호출</text>
+        <text x="372" y="104" class="s">totalCount → pages</text>
+
+        <rect x="544" y="40" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="556" y="60" class="num">03</text>
+        <text x="556" y="84" class="n">페이지마다 적재</text>
+        <text x="556" y="104" class="s">1,000 rows · commit</text>
+
+        <rect x="728" y="40" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="740" y="60" class="num">04</text>
+        <text x="740" y="84" class="n">결과 기록</text>
+        <text x="740" y="104" class="s">SUCCESS · FAILED</text>
+
+        <text x="908" y="78" class="k">실패해도 다음 단위로 간다.</text>
+        <text x="908" y="96" class="k">한도 초과(22)면 요청 중단.</text>
+
+        <!-- STEP 2 단계 -->
+        <rect x="176" y="224" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="188" y="244" class="num">01</text>
+        <text x="188" y="268" class="n">반영할 job 고르기</text>
+        <text x="188" y="288" class="s">latest SUCCESS job</text>
+
+        <rect x="360" y="224" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="372" y="244" class="num">02</text>
+        <text x="372" y="268" class="n">건물 upsert</text>
+        <text x="372" y="288" class="s">core.building</text>
+
+        <rect x="544" y="224" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="556" y="244" class="num">03</text>
+        <text x="556" y="268" class="n">그 달 거래 삭제</text>
+        <text x="556" y="288" class="s">DELETE type·gu·month</text>
+
+        <rect x="728" y="224" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="740" y="244" class="num">04</text>
+        <text x="740" y="268" class="n">raw 에서 변환 적재</text>
+        <text x="740" y="288" class="s">INSERT ... SELECT</text>
+
+        <rect x="912" y="224" width="156" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="924" y="244" class="num">05</text>
+        <text x="924" y="268" class="n">반영 표시</text>
+        <text x="924" y="288" class="s">core_applied_at</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><b>수집</b>은 단위마다 <code>collect_job</code> 1행을 남기고, 1,000행 페이지마다 바로 커밋합니다. API 오류는 1s·2s·4s 간격으로 3번까지 다시 시도합니다.</li>
+      <li><b>정제</b>는 이번 요청의 단위만이 아니라 <b>아직 반영 안 된 단위 전부</b>를 처리합니다. 단위 하나가 트랜잭션 하나라서, 화면에 반쯤 지워진 달이 보이는 일이 없습니다.</li>
+      <li>같은 단위를 다시 수집하면 raw 에는 새 스냅샷이 하나 더 쌓이고, core 는 <b>가장 최근 SUCCESS 스냅샷</b>으로 그 달 전체가 바뀝니다.</li>
+    </ul>
+  </section>
+
+  <!-- ③ 상태 -->
+  <section id="state">
+    <h2><span class="no">03</span>상태 변화</h2>
+    <p class="desc">요청과 단위 기록이 어떤 상태를 거치는지. 실패했을 때 무엇을 보면 되는지.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 344" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="batch-state-title batch-state-desc">
+        <title id="batch-state-title">수집 요청과 단위 기록의 상태</title>
+        <desc id="batch-state-desc">요청은 PENDING, RUNNING 을 거쳐 DONE 또는 FAILED 가 되고, 단위 기록은 RUNNING 에서 SUCCESS 또는 FAILED 가 된 뒤 SUCCESS 만 core 에 반영된다.</desc>
+        <style>
+          .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
+          .h{font:600 16px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="bs-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="bs-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 화살표: 요청 -->
+        <path d="M209 80 H231" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <path d="M368 80 H439" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <rect x="388" y="60" width="32" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="404" y="69" class="l" text-anchor="middle">POLL</text>
+        <path d="M576 72 H620 A8 8 0 0 0 628 64 V48 A8 8 0 0 1 636 40 H679" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <path d="M576 88 H620 A8 8 0 0 1 628 96 V112 A8 8 0 0 0 636 120 H679" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <!-- 화살표: 단위 -->
+        <path d="M209 256 H231" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <path d="M368 248 H404 A8 8 0 0 0 412 240 V224 A8 8 0 0 1 420 216 H439" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <path d="M368 264 H404 A8 8 0 0 1 412 272 V288 A8 8 0 0 0 420 296 H439" fill="none" stroke="#4f5d75" marker-end="url(#bs-arrow)"/>
+        <path d="M576 216 H679" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#bs-arrow-accent)"/>
+        <rect x="590" y="196" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="628" y="205" class="l" text-anchor="middle" style="fill:#bf4520">CORELOADSTEP</text>
+
+        <!-- 요청 -->
+        <text x="48" y="68" class="e">COLLECT_REQUEST</text>
+        <text x="48" y="90" class="h">수집 요청</text>
+        <text x="48" y="110" class="k">구·월 범위 1건</text>
+        <circle cx="204" cy="80" r="5" fill="#2d3142"/>
+
+        <rect x="232" y="56" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="300" y="78" class="sn" text-anchor="middle">PENDING</text>
+        <text x="300" y="96" class="k" text-anchor="middle">대기</text>
+        <text x="300" y="128" class="k" text-anchor="middle">수동·정기 등록</text>
+
+        <rect x="440" y="56" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="508" y="78" class="sn" text-anchor="middle">RUNNING</text>
+        <text x="508" y="96" class="k" text-anchor="middle">실행 중</text>
+        <text x="508" y="128" class="k" text-anchor="middle">collectJob 실행</text>
+
+        <rect x="680" y="16" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="748" y="38" class="sn" text-anchor="middle">DONE</text>
+        <text x="748" y="56" class="k" text-anchor="middle">완료</text>
+        <text x="840" y="44" class="k">모든 단위가 SUCCESS</text>
+
+        <rect x="680" y="96" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="748" y="118" class="sn" text-anchor="middle">FAILED</text>
+        <text x="748" y="136" class="k" text-anchor="middle">실패</text>
+        <text x="840" y="116" class="k">FAILED 단위가 있음 · 한도 초과(22)</text>
+        <text x="840" y="134" class="k">batch 재기동 때 RUNNING 도 여기로</text>
+
+        <line x1="48" y1="168" x2="1072" y2="168" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+
+        <!-- 단위 -->
+        <text x="48" y="244" class="e">COLLECT_JOB</text>
+        <text x="48" y="266" class="h">단위 기록</text>
+        <text x="48" y="286" class="k">(종류, 구, 월) 1개</text>
+        <circle cx="204" cy="256" r="5" fill="#2d3142"/>
+
+        <rect x="232" y="232" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="300" y="254" class="sn" text-anchor="middle">RUNNING</text>
+        <text x="300" y="272" class="k" text-anchor="middle">수집 중</text>
+
+        <rect x="440" y="192" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="508" y="214" class="sn" text-anchor="middle">SUCCESS</text>
+        <text x="508" y="232" class="k" text-anchor="middle">raw 적재 완료</text>
+
+        <rect x="440" y="272" width="136" height="48" rx="6" fill="#ffffff" stroke="#2d3142"/>
+        <text x="508" y="294" class="sn" text-anchor="middle">FAILED</text>
+        <text x="508" y="312" class="k" text-anchor="middle">실패</text>
+        <text x="592" y="292" class="k">재시도 3회 실패 · resultCode ≠ 000</text>
+        <text x="592" y="310" class="k">→ 같은 범위로 다시 요청하면 된다</text>
+
+        <rect x="680" y="192" width="136" height="48" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="748" y="214" class="sn" text-anchor="middle">APPLIED</text>
+        <text x="748" y="232" class="k" text-anchor="middle">core 반영됨</text>
+        <text x="840" y="212" class="k">core_applied_at 이 채워진다</text>
+        <text x="840" y="230" class="k">규칙이 바뀌면 NULL 로 되돌려 재적재</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li>요청은 단위가 하나라도 <code>FAILED</code> 면 <code>FAILED</code> 입니다. 실패한 단위만 같은 범위로 다시 요청하면 됩니다.</li>
+      <li>일일 호출 한도 초과(코드 <code>22</code>)를 받으면 남은 단위를 실행하지 않고 그 자리에서 멈춥니다.</li>
+      <li>batch 가 다시 뜨면 <code>RUNNING</code> 으로 남은 요청·단위를 <code>FAILED</code> 로 정리합니다. 자동으로 다시 시작하지 않습니다.</li>
+    </ul>
+  </section>
+
+  <footer>
+    원문: <a href="../sdd/003-collect-pipeline.md">SDD-003 수집 파이프라인</a> · <a href="../TRD.md">TRD §1.3</a> · 2026-12-14 기준.
+    같은 스타일의 <a href="api-request-flow.html">조회 API 그림</a>도 있습니다.
+  </footer>
+</div>
+</body>
+</html>

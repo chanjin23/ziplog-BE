@@ -1,0 +1,85 @@
+<svg viewBox="0 0 1120 432" width="1120" height="432" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-failure-title tasklet-failure-desc">
+        <title id="tasklet-failure-title">단위 수집 결과에 따른 처리</title>
+        <desc id="tasklet-failure-desc">정상이면 collect_job SUCCESS 후 다음 단위로 간다. 건수 불일치·결과 코드 오류·재시도 소진 같은 일반 실패는 collect_job FAILED 후 다음 단위로 간다. 일일 한도 초과는 collect_job FAILED 후 예외를 다시 던져 Step 과 Job 이 FAILED 가 되고 남은 단위와 coreLoadStep 은 실행하지 않는다. 요청은 단위가 전부 SUCCESS 일 때만 DONE 이다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="tf-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 열 머리 -->
+        <text x="48" y="44" class="e">UNIT</text>
+        <text x="288" y="44" class="e">CAUSE</text>
+        <text x="552" y="44" class="e">COLLECT_JOB</text>
+        <text x="752" y="44" class="e">TASKLET · STEP</text>
+        <text x="968" y="44" class="e">COLLECT_REQUEST</text>
+
+        <!-- 화살표 -->
+        <path d="M216 216 H244 A8 8 0 0 0 252 208 V112 A8 8 0 0 1 260 104 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M216 216 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M216 216 H244 A8 8 0 0 1 252 224 V320 A8 8 0 0 0 260 328 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 104 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 216 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 328 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 104 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 216 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 328 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M920 104 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+        <path d="M920 216 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+        <path d="M920 328 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+
+        <!-- 시작 -->
+        <rect x="48" y="180" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="132" y="212" class="n" text-anchor="middle">collect(unit)</text>
+        <text x="132" y="230" class="s" text-anchor="middle">단위 하나</text>
+
+        <!-- 1행: 정상 -->
+        <rect x="288" y="68" width="208" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="300" y="96" class="n">정상</text>
+        <text x="300" y="116" class="s">loaded == totalCount</text>
+        <rect x="552" y="80" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="109" class="sn" text-anchor="middle">SUCCESS</text>
+        <rect x="752" y="68" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="764" y="96" class="n">다음 단위로</text>
+        <text x="764" y="116" class="s">CONTINUABLE</text>
+        <rect x="968" y="80" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="101" class="sn" text-anchor="middle">DONE</text>
+        <text x="1024" y="118" class="s" text-anchor="middle">전부 SUCCESS</text>
+
+        <!-- 2행: 일반 실패 -->
+        <rect x="288" y="180" width="208" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="300" y="204" class="n">일반 실패</text>
+        <text x="300" y="224" class="s">건수 불일치 · resultCode≠000</text>
+        <text x="300" y="240" class="s">재시도 3회 소진 · 4xx · 파싱</text>
+        <rect x="552" y="192" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="221" class="sn" text-anchor="middle">FAILED</text>
+        <rect x="752" y="180" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="764" y="208" class="n">다음 단위로</text>
+        <text x="764" y="228" class="s">예외를 삼킨다</text>
+        <rect x="968" y="192" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="213" class="sn" text-anchor="middle">FAILED</text>
+        <text x="1024" y="230" class="s" text-anchor="middle">실패 단위 집계</text>
+
+        <!-- 3행: 한도 초과 -->
+        <rect x="288" y="292" width="208" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="300" y="320" class="n">일일 한도 초과</text>
+        <text x="300" y="340" class="s">HTTP 429 · resultCode 22</text>
+        <rect x="552" y="304" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="333" class="sn" text-anchor="middle">FAILED</text>
+        <rect x="752" y="292" width="168" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="764" y="316" class="n">Step · Job 중단</text>
+        <text x="764" y="336" class="s">MOLIT-003 다시 던짐</text>
+        <text x="764" y="352" class="s">남은 단위·coreLoadStep 생략</text>
+        <rect x="968" y="304" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="325" class="sn" text-anchor="middle">FAILED</text>
+        <text x="1024" y="342" class="s" text-anchor="middle">원인 메시지</text>
+
+        <line x1="48" y1="388" x2="1072" y2="388" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="414" class="k">점선 = Job 이 끝난 뒤 CollectJobListener.afterJob → CollectRequestService.finish() 가 요청 상태를 정한다. 단위가 전부 SUCCESS 일 때만 DONE.</text>
+      </svg>
