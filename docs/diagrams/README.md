@@ -8,6 +8,7 @@
 | 조회 API 는 이렇게 응답한다 | [SDD-004](../sdd/004-query-api.md) | [`api-request-flow.html`](api-request-flow.html) |
 | 수집 배치, 왜 이렇게 만들었나 (설계 결정·트레이드오프, 면접 대비) | SDD-001·003, TRD | [`batch-deep-dive.html`](batch-deep-dive.html) |
 | CollectUnitTasklet 은 이렇게 돈다 (collectStep 코드 따라가기) | SDD-003 D3·D4·D9 | [`collect-unit-tasklet.html`](collect-unit-tasklet.html) |
+| 서버는 이렇게 떠 있다 (운영 서버 구성·기동 순서) | [SDD-005](../sdd/005-deploy.md) | [`server-architecture.html`](server-architecture.html) |
 
 - HTML 은 파일을 더블클릭해 브라우저로 연다. 그림마다 짧은 설명이 붙어 있다
 - 그림을 고칠 때는 HTML 을 고친 뒤 `python scripts/export_diagrams.py` 로 `svg/` 를 다시 만든다
@@ -66,3 +67,19 @@
 구 상세(4.4)·건물 상세(4.9)도 같은 순서이고, 집계 SQL 의 지역 조건만 다르다.
 
 ![동 상세 조회 시퀀스](svg/api-sequence.svg)
+
+---
+
+## 서버 배포 (SDD-005)
+
+### ① 서버 구성
+
+OCI 서버 한 대의 docker compose 에 db · batch · api · nginx · certbot. 지금은 **db · batch 만 띄워 서버에서 수집**하고, 외부 공개는 `--profile public` 으로 더한다. 밖에서 들어오는 길은 nginx 하나다.
+
+![운영 서버 구성](svg/deploy-overview.svg)
+
+### ② 실행 모드와 기동 순서
+
+앞 컨테이너가 healthy 가 되어야 다음이 뜬다. api 는 batch 의 Flyway 가 끝난 뒤에 뜬다.
+
+![실행 모드와 기동 순서](svg/deploy-startup.svg)
