@@ -122,6 +122,16 @@ docker compose up -d
 ./gradlew :ziplog-batch:bootRun   # V1~V21 다시 적용
 ```
 
+## 배포
+
+운영은 OCI 서버 1대에 `deploy/compose.yaml` (db·batch·api·nginx·certbot) 로 띄우고 nginx 가 80/443 을 직접 받는다 (`https://161-33-29-65.sslip.io`). 절차는 [`docs/sdd/005-deploy.md`](docs/sdd/005-deploy.md) §5.
+
+```bash
+# 서버 레포 루트에서
+docker compose -f deploy/compose.yaml --env-file .env up -d --build db batch                  # 적재 전용 (.env 에 DB_PASSWORD 필요)
+docker compose -f deploy/compose.yaml --env-file .env --profile public up -d --build         # 외부 공개 포함 (DOMAIN·PUBLIC_BIND_IP 추가)
+```
+
 ## 데이터 구조
 
 | 계층 | 스키마 | 테이블 | 역할 |

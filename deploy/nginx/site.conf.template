@@ -1,0 +1,39 @@
+# 인증서가 있을 때 쓰는 사이트 설정 (SDD-005 D12). 40-ziplog-site.sh 가 ${DOMAIN} 만 치환해 conf.d 에 쓴다
+
+server {
+    listen 80;
+    server_name ${DOMAIN};
+
+    # Let's Encrypt HTTP-01 검증 (certbot 컨테이너와 같은 볼륨)
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+
+    # HSTS 는 api.locations 안에 있다 (location 에 add_header 가 있으면 server 의 것은 상속되지 않는다)
+    include /etc/nginx/ziplog/api.locations;
+}
+
+# 도메인 외 이름(IP 직접 접속, 스캐너)은 연결을 끊는다
+server {
+    listen 80 default_server;
+    listen 443 ssl default_server;
+    ssl_reject_handshake on;
+    return 444;
+}

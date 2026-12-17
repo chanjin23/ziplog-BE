@@ -1,0 +1,10 @@
+.git
+.gradle
+.idea
+.env
+**/build
+!gradle/wrapper/gradle-wrapper.jar
+docs
+scripts
+deploy
+*.dump
