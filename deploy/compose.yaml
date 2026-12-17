@@ -11,6 +11,22 @@ x-logging: &logging
   options:
     tag: "{{.Name}}"
 
+# 앱(api·batch) 로그는 파일로도 남긴다 (SDD-005 D15). 날짜별로 나누고 30일 지난 파일은 지운다
+# 파일명은 서비스마다 다르게 준다: 두 프로세스가 같은 파일을 쓰면 날짜가 바뀔 때 깨진다
+x-app-log-env: &app-log-env
+  LOGGING_LOGBACK_ROLLINGPOLICY_MAXHISTORY: 30
+  LOGGING_LOGBACK_ROLLINGPOLICY_MAXFILESIZE: 100MB            # 하루치가 넘으면 .1, .2 로 이어 쓴다
+  LOGGING_LOGBACK_ROLLINGPOLICY_CLEANHISTORYONSTART: "true"   # 자정에 꺼져 있었어도 기동할 때 정리
+
+# 서버 폴더가 없으면 기동을 거부한다 (자동 생성되면 root 소유라 앱이 쓰지 못한다)
+x-app-log-volume: &app-log-volume
+  type: bind
+  source: ${LOG_DIR:-/home/opc/ziplog/logs/backend}
+  target: /app/logs
+  bind:
+    create_host_path: false
+    selinux: z
+
 services:
   db:
     image: postgres:17-alpine
@@ -35,12 +51,18 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args: { MODULE: ziplog-batch }
+    user: "1000:1000"                   # 서버 opc 계정. 로그 폴더에 쓰고 opc 가 바로 읽는다
     env_file: ../.env
     environment:
+      <<: *app-log-env
+      LOGGING_FILE_NAME: /app/logs/batch.log
+      LOGGING_LOGBACK_ROLLINGPOLICY_FILENAMEPATTERN: "/app/logs/batch-%d{yyyy-MM-dd}.%i.log"
       DB_URL: jdbc:postgresql://db:5432/ziplog
       DB_USERNAME: ${DB_USERNAME:-ziplog}
       DB_PASSWORD: ${DB_PASSWORD}
       JAVA_TOOL_OPTIONS: -Xmx384m
+    volumes:
+      - *app-log-volume
     # Flyway 는 앱 기동 전에 끝난다 → health UP = 스키마 준비 완료. api 가 이걸 기다린다 (ddl-auto: validate)
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
@@ -58,12 +80,18 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
       args: { MODULE: ziplog-api }
+    user: "1000:1000"                   # 서버 opc 계정. 로그 폴더에 쓰고 opc 가 바로 읽는다
     env_file: ../.env
     environment:
+      <<: *app-log-env
+      LOGGING_FILE_NAME: /app/logs/api.log
+      LOGGING_LOGBACK_ROLLINGPOLICY_FILENAMEPATTERN: "/app/logs/api-%d{yyyy-MM-dd}.%i.log"
       DB_URL: jdbc:postgresql://db:5432/ziplog
       DB_USERNAME: ${DB_USERNAME:-ziplog}
       DB_PASSWORD: ${DB_PASSWORD}
       JAVA_TOOL_OPTIONS: -Xmx512m
+    volumes:
+      - *app-log-volume
     depends_on:
       batch: { condition: service_healthy }
     restart: unless-stopped
