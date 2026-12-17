@@ -76,6 +76,7 @@ OCI Security List · firewalld : 80, 443 허용
 | D11 | 첫 데이터는 **로컬 DB 를 `pg_dump` → 서버 `pg_restore`** 로 옮긴다. 복원은 **batch 를 띄우기 전에** 한다 | 공공데이터 API 호출 0건. `flyway_schema_history` 도 같이 옮겨지므로 batch 는 이미 적용된 것으로 보고 넘어간다. batch 가 먼저 빈 스키마를 만들면 복원이 충돌한다 |
 | D12 | 인증서는 **certbot 컨테이너(webroot 방식)**. nginx 는 기동 스크립트(`40-ziplog-site.sh`)가 인증서 유무를 보고 **bootstrap(80, ACME 검증만) / site(80→443 + API)** 설정을 고른다. 갱신은 certbot 이 12시간마다 확인, nginx 는 6시간마다 reload | 첫 발급 전에는 443 에 쓸 인증서가 없어 nginx 가 뜨지 못하는 닭-달걀 문제를 설정 전환으로 푼다. webroot 방식이라 갱신 때 nginx 를 멈추지 않는다 |
 | D13 | 외부 공개용 서비스(nginx·certbot)는 compose **`public` 프로필**에 둔다. 기본 실행은 db·batch(·api)만, 공개는 `--profile public` | 첫 단계는 서버에서 적재만 한다. 공개 설정(`DOMAIN` 등)·방화벽 없이 같은 파일로 적재부터 시작하고, 공개할 때 프로필만 켠다 |
+| D14 | 모든 컨테이너 로그는 **서버 journald** 로 보낸다 (`logging.driver: journald`, 태그는 컨테이너 이름). 보관 용량은 journald 의 `SystemMaxUse` 로 제한한다 (§5.5). 로그 수집 서버(Loki·ELK)는 두지 않는다 | 기본 `json-file` 은 재배포로 컨테이너가 바뀌면 이전 로그가 지워지고 용량 제한도 없다. journald 는 서버 OS 에 이미 있어 추가 프로세스·메모리가 없고 `docker compose logs` 도 그대로 쓴다. journald 가 없는 Docker Desktop 에서는 `LOG_DRIVER=json-file` 로 바꾼다 |
 
 ---
 
@@ -84,7 +85,7 @@ OCI Security List · firewalld : 80, 443 허용
 | 파일 | 내용 |
 |---|---|
 | `deploy/Dockerfile` | `eclipse-temurin:21-jdk` 에서 두 모듈 bootJar → `eclipse-temurin:21-jre` 에 `MODULE` jar 만 복사. 빌드 스크립트를 먼저 복사해 의존성 층을 캐시 |
-| `deploy/compose.yaml` | `db`·`batch`·`api` + `public` 프로필의 `nginx`·`certbot`. 레포 루트에서 `--env-file .env` 로 실행. 앱의 `DB_URL` 은 compose 가 `db:5432` 로 덮어쓴다 |
+| `deploy/compose.yaml` | `db`·`batch`·`api` + `public` 프로필의 `nginx`·`certbot`. 레포 루트에서 `--env-file .env` 로 실행. 앱의 `DB_URL` 은 compose 가 `db:5432` 로 덮어쓴다. 공통 로그 설정은 `x-logging` (D14) |
 | `deploy/nginx/base.conf` | http 공통: 요청 제한 zone, 캐시 경로, 로그 형식(`cache=HIT/MISS`) |
 | `deploy/nginx/api.locations` | `/api/` 프록시·캐시·제한, HSTS, 나머지 404 |
 | `deploy/nginx/site.conf.template` | 인증서 있을 때: 80(ACME + 리다이렉트), 443(TLS + `api.locations`), 기본 서버(연결 거부) |
@@ -106,7 +107,7 @@ alias zcp='zc --profile public'      # 외부 공개 포함
 
 ### 5.0 적재 전용 (D13)
 
-방화벽·도메인 없이 db·batch 만 띄워 서버에서 수집한다. `.env` 에는 API 키 6개와 `DB_PASSWORD` 만 있으면 된다.
+먼저 §5.5 의 journald 설정을 한 번 해 둔다. 방화벽·도메인 없이 db·batch 만 띄워 서버에서 수집한다. `.env` 에는 API 키 6개와 `DB_PASSWORD` 만 있으면 된다.
 
 ```bash
 git clone https://github.com/chanjin23/ziplog-BE.git && cd ziplog-BE
@@ -131,6 +132,7 @@ zc exec db psql -U ziplog -d ziplog -c "select status, count(*) from raw.collect
 #      Source 0.0.0.0/0, TCP, 대상 포트 80 / 443 (규칙 2개)
 sudo firewall-cmd --permanent --zone=public --add-service=http --add-service=https
 sudo firewall-cmd --reload
+#    journald 영구 저장·용량 제한: §5.5 (한 번만)
 
 # 1) 코드
 git clone https://github.com/chanjin23/ziplog-BE.git && cd ziplog-BE
@@ -182,11 +184,38 @@ git pull && zcp up -d --build      # 적재 전용이면 zc up -d --build db bat
 | 목적 | 명령 |
 |---|---|
 | 상태 | `zc ps` |
-| 로그 | `zc logs -f --tail 100 api` (nginx 로그의 `cache=` 로 캐시 적중 확인) |
+| 로그 | `zc logs -f --tail 100 api` (nginx 로그의 `cache=` 로 캐시 적중 확인). 현재 컨테이너의 로그만 나온다 |
+| 재배포 이전 로그 | `sudo journalctl CONTAINER_NAME=ziplog-api-1 --since "2 days ago"` (§5.5) |
 | DB 접속 | `zc exec db psql -U ziplog -d ziplog` |
 | 인증서 만료일 | `zcp exec certbot certbot certificates` |
 | 수동 수집 요청 | `zc run --rm batch --collect.request=ALL:11680:2024-10:2024-10` (등록 후 종료, 상주 batch 가 1분 안에 처리). 대량 호출은 먼저 범위·호출 수를 확인한다 |
 | 자원 | `docker stats --no-stream` |
+
+### 5.5 로그 보관 (D14)
+
+서버에서 한 번만 설정한다. `/var/log/journal` 이 없으면 journald 는 로그를 메모리에만 두어 재부팅하면 사라지므로 영구 저장을 명시한다. 이 설정은 ziplog 만이 아니라 **서버 전체 로그**(RAG·OS 포함)에 적용된다.
+
+```bash
+ls -d /var/log/journal; journalctl --disk-usage; df -h /var/log     # 현재 상태 확인
+
+sudo mkdir -p /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/ziplog.conf <<'CONF'
+[Journal]
+Storage=persistent
+SystemMaxUse=1G
+CONF
+sudo systemctl restart systemd-journald && sudo journalctl --flush
+```
+
+- `SystemMaxUse` 를 넘으면 오래된 로그부터 지워진다. 1G 는 임시값이고 실제 쌓이는 양을 보고 조정한다
+- 로그 드라이버는 컨테이너를 새로 만들 때 적용된다. 이미 떠 있는 서버에 처음 적용하면 §5.3 명령으로 **db 를 포함한 모든 컨테이너가 재생성**된다 (데이터는 볼륨에 있어 유지). 그전까지의 `json-file` 로그는 지워지므로 필요하면 먼저 `zc logs --no-color > ~/ziplog-before.log` 로 받아 둔다
+- 수집이 도는 중에는 재생성하지 않는다
+
+```bash
+docker inspect -f '{{.HostConfig.LogConfig.Type}}' ziplog-batch-1            # journald 확인
+sudo journalctl CONTAINER_NAME=ziplog-batch-1 -f                             # 실시간
+sudo journalctl CONTAINER_NAME=ziplog-batch-1 --since today -o cat           # 앱 로그 원문만
+```
 
 ---
 
@@ -237,7 +266,7 @@ git pull && zcp up -d --build      # 적재 전용이면 zc up -d --build db bat
 | `161-33-29-65.sslip.io` | 161.33.29.65 로 해석됨 |
 
 ### 7.3 서버 배포
-- 미검증: ARM 빌드, 방화벽 개방, Let's Encrypt 발급, 데이터 이관, 외부 접속, 실제 클라이언트 IP 기록
+- 미검증: ARM 빌드, 방화벽 개방, journald 로그(D14: 드라이버 적용·재배포 후 조회·재부팅 후 유지), Let's Encrypt 발급, 데이터 이관, 외부 접속, 실제 클라이언트 IP 기록
 
 ---
 
