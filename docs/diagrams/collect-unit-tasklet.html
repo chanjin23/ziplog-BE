@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CollectUnitTasklet 은 이렇게 돈다 · ziplog</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f5f5f5; --ink: #2d3142; --muted: #4f5d75; --soft: #5a6580;
+      --rule: rgba(45,49,66,0.12); --accent: #bf4520; --link: #2e5aa8;
+      --sans: 'Geist', 'Noto Sans KR', system-ui, sans-serif;
+      --serif: 'Instrument Serif', 'Noto Serif KR', serif;
+      --mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--sans); background: var(--paper); color: var(--ink); padding: 3.5rem 2rem 4rem; line-height: 1.7; }
+    .frame { max-width: 1200px; margin: 0 auto; }
+    .eyebrow { font-family: var(--mono); font-size: 0.7rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem; }
+    h1 { font-family: var(--serif); font-size: clamp(1.8rem, 2.6vw + 0.8rem, 2.4rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.2; margin-bottom: 1rem; }
+    .lead { max-width: 760px; font-size: 1rem; color: var(--muted); margin-bottom: 1.25rem; }
+    nav.toc { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 3rem; }
+    nav.toc a { font-size: 0.85rem; color: var(--ink); text-decoration: none; border: 1px solid var(--rule); background: #fff; border-radius: 4px; padding: 0.2rem 0.7rem; }
+    nav.toc a:hover { border-color: var(--muted); }
+    section { margin-bottom: 4rem; }
+    h2 { font-family: var(--serif); font-size: 1.6rem; font-weight: 400; letter-spacing: -0.01em; margin-bottom: 0.4rem; }
+    h2 .no { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.14em; color: var(--accent); vertical-align: middle; margin-right: 0.6rem; }
+    .desc { max-width: 760px; color: var(--muted); margin-bottom: 1.25rem; }
+    .chips { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 1.25rem; font-size: 0.85rem; color: var(--soft); }
+    .chip { font-family: var(--sans); font-size: 0.82rem; color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 0.1rem 0.55rem; }
+    .chips .arrow { color: var(--muted); }
+    .diagram-container { width: 100%; overflow-x: auto; background: var(--paper); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 1.5rem 0; }
+    svg { width: 100%; display: block; }
+    ul.points { max-width: 820px; margin-top: 1.25rem; padding-left: 1.1rem; color: var(--ink); }
+    ul.points li { margin-bottom: 0.35rem; }
+    ul.points li::marker { color: var(--accent); }
+    pre { max-width: 820px; margin-top: 1.25rem; font-family: var(--mono); font-size: 0.8rem; line-height: 1.6; background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 0.9rem 1.1rem; overflow-x: auto; }
+    pre .cm { color: var(--soft); }
+    code { font-family: var(--mono); font-size: 0.85em; background: rgba(45,49,66,0.06); border-radius: 3px; padding: 0.05rem 0.3rem; }
+    pre code { background: none; padding: 0; font-size: inherit; }
+    footer { border-top: 1px solid var(--rule); padding-top: 1rem; font-size: 0.85rem; color: var(--soft); }
+    footer a { color: var(--link); }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0 !important; } }
+  </style>
+</head>
+<body>
+<div class="frame">
+  <p class="eyebrow">ziplog-batch · SDD-003 · collectStep</p>
+  <h1>CollectUnitTasklet 은 이렇게 돈다</h1>
+  <p class="lead">
+    <code>collectStep</code> 의 본체입니다. 수집 요청 1건을 <b>(API 종류, 구, 월) 단위</b>로 펼친 뒤,
+    <code>execute()</code> 한 번에 <b>단위 하나</b>씩 국토교통부 API 에서 페이지를 전부 받아 raw 테이블에 넣습니다.
+    정제(raw → core)는 다음 Step 인 <code>CoreLoadTasklet</code> 의 몫입니다.
+  </p>
+  <div class="chips">
+    <span>들어오는 길</span>
+    <span class="chip">CollectRequestPoller</span><span class="arrow">→</span>
+    <span class="chip">jobOperator.start(requestId)</span><span class="arrow">→</span>
+    <span class="chip">collectJob</span><span class="arrow">→</span>
+    <span class="chip">collectStep</span><span class="arrow">→</span>
+    <span class="chip"><b>CollectUnitTasklet</b></span><span class="arrow">→</span>
+    <span class="chip">coreLoadStep</span>
+  </div>
+  <nav class="toc">
+    <a href="#loop">① 반복 루프</a>
+    <a href="#units">② 단위 펼치기</a>
+    <a href="#sequence">③ 단위 하나의 호출 순서</a>
+    <a href="#tx">④ 트랜잭션 경계</a>
+    <a href="#failure">⑤ 실패하면</a>
+    <a href="#notes">⑥ 코드로 보기</a>
+    <a href="batch-pipeline.html">수집 배치 전체 그림 →</a>
+  </nav>
+
+  <!-- ① 반복 루프 -->
+  <section id="loop">
+    <h2><span class="no">01</span>반복 루프</h2>
+    <p class="desc">Tasklet 은 반복문을 직접 돌지 않습니다. <code>CONTINUABLE</code> 을 돌려주면 Spring Batch 가 Step 트랜잭션을 커밋하고 <code>execute()</code> 를 다시 부릅니다.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 440" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-loop-title tasklet-loop-desc">
+        <title id="tasklet-loop-title">CollectUnitTasklet 의 반복 루프</title>
+        <desc id="tasklet-loop-desc">execute() 는 requestId 와 진행 위치를 읽고 단위 목록을 펼친 뒤, 남은 단위가 있으면 하나를 수집하고 진행 위치를 1 올려 CONTINUABLE 을 돌려준다. 남은 단위가 없으면 FINISHED 로 coreLoadStep 에 넘긴다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+          .num{font:500 10px 'Geist Mono',ui-monospace,monospace;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="tl-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="tl-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 화살표 (상자보다 먼저) -->
+        <path d="M61 104 H87" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <path d="M256 104 H303" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <path d="M472 104 H519" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <path d="M688 104 H727" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <path d="M872 104 H927" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <text x="900" y="96" class="l" text-anchor="middle">YES</text>
+        <path d="M800 144 V231" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <text x="810" y="192" class="l">NO</text>
+        <path d="M716 272 H665" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <path d="M496 272 H453" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <text x="474" y="264" class="l" text-anchor="middle">COMMIT</text>
+        <!-- 다시 호출 -->
+        <path d="M308 272 H180 A8 8 0 0 1 172 264 V145" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tl-arrow-accent)"/>
+        <text x="188" y="292" class="s" style="fill:#bf4520">있음 · CONTINUABLE</text>
+        <text x="188" y="310" class="k">execute() 를 다시 부른다</text>
+        <!-- 끝 -->
+        <path d="M380 312 V360 A8 8 0 0 0 388 368 H992 A8 8 0 0 0 1000 360 V129" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tl-arrow)"/>
+        <text x="396" y="360" class="s">없음 · FINISHED</text>
+
+        <!-- 시작 -->
+        <text x="48" y="44" class="e">COLLECTSTEP · TASKLET</text>
+        <circle cx="56" cy="104" r="5" fill="#2d3142"/>
+
+        <!-- 1행 -->
+        <rect x="88" y="64" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="100" y="84" class="num">01</text>
+        <text x="100" y="108" class="n">requestId 꺼내기</text>
+        <text x="100" y="128" class="s">JobParameters</text>
+
+        <rect x="304" y="64" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="316" y="84" class="num">02</text>
+        <text x="316" y="108" class="n">진행 위치 읽기</text>
+        <text x="316" y="128" class="s">unitIndex · 기본 0</text>
+
+        <rect x="520" y="64" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="532" y="84" class="num">03</text>
+        <text x="532" y="108" class="n">단위 목록 펼치기</text>
+        <text x="532" y="128" class="s">getRequest().toUnits()</text>
+
+        <polygon points="728,104 800,64 872,104 800,144" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="800" y="101" class="n" text-anchor="middle">다 했나?</text>
+        <text x="800" y="118" class="s" text-anchor="middle">index ≥ size</text>
+
+        <rect x="928" y="80" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1000" y="100" class="sn" text-anchor="middle">FINISHED</text>
+        <text x="1000" y="118" class="k" text-anchor="middle">→ coreLoadStep</text>
+
+        <!-- 2행 -->
+        <rect x="716" y="232" width="168" height="80" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="728" y="252" class="num" style="fill:#bf4520">04</text>
+        <text x="728" y="276" class="n">단위 하나 수집</text>
+        <text x="728" y="296" class="s">collect(unit)</text>
+
+        <rect x="496" y="232" width="168" height="80" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="508" y="252" class="num">05</text>
+        <text x="508" y="276" class="n">진행 위치 +1 저장</text>
+        <text x="508" y="296" class="s">putInt · writeCount+1</text>
+
+        <polygon points="308,272 380,232 452,272 380,312" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="380" y="269" class="n" text-anchor="middle">남았나?</text>
+        <text x="380" y="286" class="s" text-anchor="middle">index+1 &lt; size</text>
+
+        <!-- 범례 -->
+        <line x1="48" y1="396" x2="1072" y2="396" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="422" class="e">LEGEND</text>
+        <rect x="136" y="412" width="20" height="12" rx="3" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="164" y="422" class="k">execute() 안의 단계</text>
+        <rect x="320" y="412" width="20" height="12" rx="3" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="348" y="422" class="k">실제 수집 (API → raw)</text>
+        <polygon points="520,418 530,411 540,418 530,425" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="548" y="422" class="k">분기</text>
+        <line x1="612" y1="418" x2="636" y2="418" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="644" y="422" class="k">Spring Batch 가 execute() 를 다시 호출</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><code>execute()</code> 한 번 = 단위 하나. 몇 번째 단위까지 했는지는 필드가 아니라 <code>ExecutionContext</code> 의 <code>unitIndex</code> 에 둡니다. Tasklet 은 싱글턴 빈이라 필드에 상태를 두면 안 됩니다.</li>
+      <li><code>CONTINUABLE</code> 을 돌려줄 때마다 Spring Batch 가 Step 트랜잭션을 커밋하고, 그때 <code>unitIndex</code> 도 <code>BATCH_STEP_EXECUTION_CONTEXT</code> 에 저장됩니다.</li>
+      <li><code>contribution.incrementWriteCount(1)</code> 덕분에 <code>BATCH_STEP_EXECUTION.write_count</code> 가 처리한 단위 수가 됩니다.</li>
+      <li>단위가 0개인 요청은 첫 호출에서 바로 <code>FINISHED</code> 입니다 (02 → 03 → "다 했나?" YES).</li>
+    </ul>
+  </section>
+
+  <!-- ② 단위 펼치기 -->
+  <section id="units">
+    <h2><span class="no">02</span>단위 펼치기</h2>
+    <p class="desc"><code>CollectRequest.toUnits()</code> 가 요청을 단위 목록으로 펼칩니다. 순서가 항상 같아서 숫자 하나(<code>unitIndex</code>)로 진행 위치를 나타낼 수 있습니다.</p>
+    <div class="chips">
+      <span>펼치는 순서</span>
+      <span class="chip">종류 · enum 선언 순서</span><span class="arrow">→</span>
+      <span class="chip">구 코드 오름차순</span><span class="arrow">→</span>
+      <span class="chip">월 · 오래된 달부터</span>
+    </div>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 280" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-units-title tasklet-units-desc">
+        <title id="tasklet-units-title">수집 요청을 단위 12개로 펼친 예</title>
+        <desc id="tasklet-units-desc">ALL:11680:2024-09:2024-10 요청은 종류 6개 곱하기 구 1개 곱하기 2개월로 단위 12개가 된다. 단위 0~2 는 끝났고 unitIndex 가 3 이라 이번 execute() 는 단위 3 을 수집한다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+          .num{font:500 10px 'Geist Mono',ui-monospace,monospace;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="tu-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="tu-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <path d="M256 136 H311" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tu-arrow)"/>
+        <text x="284" y="128" class="l" text-anchor="middle">toUnits()</text>
+        <path d="M500 204 V177" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#tu-arrow-accent)"/>
+
+        <!-- 요청 -->
+        <rect x="48" y="96" width="208" height="80" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+        <text x="152" y="130" class="n" text-anchor="middle">수집 요청 1건</text>
+        <text x="152" y="150" class="s" text-anchor="middle">ALL:11680:2024-09:2024-10</text>
+
+        <text x="312" y="52" class="k">종류 6 × 구 1 (11680) × 2개월 = 단위 12개</text>
+
+        <!-- 열 머리 -->
+        <text x="372" y="84" class="s" text-anchor="middle">APT_TRADE</text>
+        <text x="500" y="84" class="s" text-anchor="middle">APT_RENT</text>
+        <text x="628" y="84" class="s" text-anchor="middle">RH_TRADE</text>
+        <text x="756" y="84" class="s" text-anchor="middle">RH_RENT</text>
+        <text x="884" y="84" class="s" text-anchor="middle">OFFI_TRADE</text>
+        <text x="1012" y="84" class="s" text-anchor="middle">OFFI_RENT</text>
+
+        <!-- 끝난 단위 -->
+        <rect x="312" y="96" width="120" height="36" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="324" y="118" class="num">#0</text><text x="420" y="118" class="s" text-anchor="end">2024-09</text>
+        <rect x="312" y="140" width="120" height="36" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="324" y="162" class="num">#1</text><text x="420" y="162" class="s" text-anchor="end">2024-10</text>
+        <rect x="440" y="96" width="120" height="36" rx="4" fill="rgba(45,49,66,0.08)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="452" y="118" class="num">#2</text><text x="548" y="118" class="s" text-anchor="end">2024-09</text>
+        <!-- 이번 차례 -->
+        <rect x="440" y="140" width="120" height="36" rx="4" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="452" y="162" class="num" style="fill:#bf4520">#3</text><text x="548" y="162" class="s" text-anchor="end">2024-10</text>
+        <!-- 남은 단위 -->
+        <rect x="568" y="96" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="580" y="118" class="num">#4</text><text x="676" y="118" class="s" text-anchor="end">2024-09</text>
+        <rect x="568" y="140" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="580" y="162" class="num">#5</text><text x="676" y="162" class="s" text-anchor="end">2024-10</text>
+        <rect x="696" y="96" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="708" y="118" class="num">#6</text><text x="804" y="118" class="s" text-anchor="end">2024-09</text>
+        <rect x="696" y="140" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="708" y="162" class="num">#7</text><text x="804" y="162" class="s" text-anchor="end">2024-10</text>
+        <rect x="824" y="96" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="836" y="118" class="num">#8</text><text x="932" y="118" class="s" text-anchor="end">2024-09</text>
+        <rect x="824" y="140" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="836" y="162" class="num">#9</text><text x="932" y="162" class="s" text-anchor="end">2024-10</text>
+        <rect x="952" y="96" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="964" y="118" class="num">#10</text><text x="1060" y="118" class="s" text-anchor="end">2024-09</text>
+        <rect x="952" y="140" width="120" height="36" rx="4" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="964" y="162" class="num">#11</text><text x="1060" y="162" class="s" text-anchor="end">2024-10</text>
+
+        <text x="500" y="220" class="k" text-anchor="middle">unitIndex = 3 · 이번 execute() 가 수집할 단위</text>
+
+        <line x1="48" y1="236" x2="1072" y2="236" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="262" class="k">회색 = 끝남 (#0~#2) · 주황 = 이번 차례 · 흰색 = 남음. 구가 여러 개면 한 종류 안에서 구 코드 순으로, 구마다 월을 오래된 달부터 펼친다.</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><code>dataTypes.stream().sorted()</code> 는 enum 의 <code>compareTo</code>, 즉 <b>선언 순서</b>(ordinal)로 정렬합니다: <code>APT_TRADE → APT_RENT → RH_TRADE → RH_RENT → OFFI_TRADE → OFFI_RENT</code>.</li>
+      <li><code>execute()</code> 가 불릴 때마다 <code>getRequest(requestId).toUnits()</code> 로 목록을 다시 만듭니다. 목록을 메모리에 들고 있지 않고 <code>unitIndex</code> 만으로 위치를 찾기 위해서이며, 비용은 PK 조회 한 번입니다.</li>
+    </ul>
+  </section>
+
+  <!-- ③ 시퀀스 -->
+  <section id="sequence">
+    <h2><span class="no">03</span>단위 하나의 호출 순서</h2>
+    <p class="desc"><code>CollectUnitService.collect()</code> 가 하는 일. 1페이지에서 <code>totalCount</code> 를 받아 페이지 수를 계산하고, 페이지마다 받아서 바로 넣습니다.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 640" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-sequence-title tasklet-sequence-desc">
+        <title id="tasklet-sequence-title">단위 하나를 수집하는 호출 순서</title>
+        <desc id="tasklet-sequence-desc">Tasklet 이 CollectUnitService.collect 를 부르면 collect_job 을 RUNNING 으로 넣고, MolitApiClient 로 1페이지를 받아 totalCount 로 페이지 수를 정한 뒤, 페이지마다 raw 에 적재하고 마지막에 collect_job 을 SUCCESS 또는 FAILED 로 마감한다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .t{font:500 7px 'Geist Mono',ui-monospace,monospace;letter-spacing:.08em}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="ts-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="ts-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="ts-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 생명선 -->
+        <line x1="120" y1="80" x2="120" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="340" y1="80" x2="340" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="560" y1="80" x2="560" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="780" y1="80" x2="780" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <line x1="1000" y1="80" x2="1000" y2="592" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+
+        <!-- 페이지 루프 -->
+        <rect x="200" y="344" width="880" height="152" rx="4" fill="none" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="200" y="344" width="136" height="20" rx="2" fill="#f5f5f5" stroke="#4f5d75" stroke-width="1"/>
+        <text x="210" y="358" class="e">LOOP · PAGE 1..N</text>
+        <text x="1072" y="488" class="l" text-anchor="end">N = ⌈totalCount ÷ 1000⌉</text>
+
+        <!-- 활성 구간 -->
+        <rect x="336" y="112" width="8" height="464" fill="#ffffff" stroke="#4f5d75" stroke-width="1"/>
+
+        <!-- 메시지 -->
+        <path d="M120 120 H335" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="228" y="112" class="s" text-anchor="middle">collect(unit, …)</text>
+
+        <path d="M344 160 H999" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="152" class="s" text-anchor="middle">insertJob → RUNNING · 새 tx</text>
+
+        <path d="M344 200 H559" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="192" class="s" text-anchor="middle">fetchPage(…, 1)</text>
+
+        <path d="M560 240 H779" fill="none" stroke="#2e5aa8" stroke-width="1" marker-end="url(#ts-arrow-link)"/>
+        <text x="670" y="232" class="s" text-anchor="middle" style="fill:#2e5aa8">GET pageNo=1 · 1000행</text>
+        <text x="792" y="232" class="k">타임아웃·5xx 면</text>
+        <text x="792" y="250" class="k">1s → 2s → 4s 재시도</text>
+
+        <path d="M780 280 H561" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="272" class="s" text-anchor="middle">XML</text>
+
+        <path d="M560 320 H345" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="312" class="s" text-anchor="middle">MolitPage · totalCount</text>
+
+        <path d="M344 384 H999" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#ts-arrow-accent)"/>
+        <text x="670" y="376" class="s" text-anchor="middle" style="fill:#bf4520">insertRawItems · 페이지 1개 = INSERT 1문장 · 새 tx</text>
+
+        <path d="M344 424 H559" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="416" class="s" text-anchor="middle">fetchPage(…, p+1)</text>
+        <text x="576" y="448" class="k">API 호출은 위와 같음</text>
+
+        <path d="M560 464 H345" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="452" y="456" class="s" text-anchor="middle">MolitPage</text>
+
+        <path d="M344 528 H999" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#ts-arrow)"/>
+        <text x="670" y="520" class="s" text-anchor="middle">finishJob → SUCCESS · FAILED · 새 tx</text>
+
+        <path d="M336 568 H121" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#ts-arrow)"/>
+        <text x="228" y="560" class="s" text-anchor="middle">"SUCCESS" · "FAILED"</text>
+
+        <!-- 참여자 -->
+        <rect x="32" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="120" y="54" class="n" text-anchor="middle">CollectUnitTasklet</text>
+        <text x="120" y="70" class="s" text-anchor="middle">execute()</text>
+
+        <rect x="252" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="340" y="54" class="n" text-anchor="middle">CollectUnitService</text>
+        <text x="340" y="70" class="s" text-anchor="middle">collect()</text>
+
+        <rect x="472" y="32" width="176" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="560" y="54" class="n" text-anchor="middle">MolitApiClient</text>
+        <text x="560" y="70" class="s" text-anchor="middle">fetchPage()</text>
+
+        <rect x="692" y="32" width="176" height="48" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="700" y="38" width="28" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="714" y="47" class="t" text-anchor="middle" fill="rgba(45,49,66,0.8)">EXT</text>
+        <text x="780" y="58" class="n" text-anchor="middle">국토교통부 API</text>
+        <text x="780" y="72" class="s" text-anchor="middle">XML</text>
+
+        <rect x="912" y="32" width="176" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1000" y="54" class="n" text-anchor="middle">PostgreSQL</text>
+        <text x="1000" y="70" class="s" text-anchor="middle">collect_job · molit_*_raw</text>
+
+        <!-- 범례 -->
+        <line x1="48" y1="604" x2="1072" y2="604" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="626" class="e">LEGEND</text>
+        <line x1="136" y1="622" x2="160" y2="622" stroke="#4f5d75" stroke-width="1"/>
+        <text x="168" y="626" class="k">호출</text>
+        <line x1="224" y1="622" x2="248" y2="622" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+        <text x="256" y="626" class="k">반환</text>
+        <line x1="312" y1="622" x2="336" y2="622" stroke="#2e5aa8" stroke-width="1"/>
+        <text x="344" y="626" class="k">HTTP 호출</text>
+        <line x1="432" y1="622" x2="456" y2="622" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="464" y="626" class="k">raw 적재</text>
+        <text x="560" y="626" class="k">새 tx = REQUIRES_NEW 로 그 자리에서 커밋</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><code>collect_job</code> 은 단위마다 1행입니다. 같은 단위를 다시 수집하면 새 행이 생깁니다 (append-only 스냅샷). raw 행은 모두 이 <code>collect_job_id</code> 를 가집니다.</li>
+      <li>raw 적재는 페이지(최대 1,000행)마다 <code>&lt;foreach&gt;</code> 다중 VALUES INSERT 한 문장입니다. <code>item_no = (pageNo-1)×1000 + 1 + 페이지 안 순번</code>. 응답에 없는 필드는 NULL, raw 에 컬럼이 없는 새 필드는 종류별로 한 번만 warn 로그를 남깁니다.</li>
+      <li>마지막에 <b>적재 건수 = <code>totalCount</code></b> 인지 검사합니다. 다르면 예외 없이 <code>FAILED</code> 로 마감합니다.</li>
+      <li>URI 는 <code>build(true)</code> 로 만들어 Encoding 키를 다시 인코딩하지 않습니다. 키가 들어간 URI 는 로그에 남기지 않습니다.</li>
+    </ul>
+  </section>
+
+  <!-- ④ 트랜잭션 -->
+  <section id="tx">
+    <h2><span class="no">04</span>트랜잭션 경계</h2>
+    <p class="desc">Step 트랜잭션 안에서 돌지만, <code>CollectUnitService</code> 의 쓰기는 전부 <code>REQUIRES_NEW</code> 로 따로 바로 커밋합니다 (SDD-003 D4).</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 352" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-tx-title tasklet-tx-desc">
+        <title id="tasklet-tx-title">execute() 한 번의 트랜잭션 경계</title>
+        <desc id="tasklet-tx-desc">Step 트랜잭션은 execute() 가 끝날 때 unitIndex 와 함께 커밋된다. 그 안에서 collect_job INSERT, 페이지별 raw INSERT, collect_job 마감은 각각 REQUIRES_NEW 새 트랜잭션으로 바로 커밋된다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .l{font:400 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.06em;fill:#5a6580}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 레인 이름 -->
+        <text x="48" y="68" class="e">STEP TX</text>
+        <text x="48" y="88" class="n">Step 트랜잭션</text>
+        <text x="48" y="106" class="s">Spring Batch</text>
+        <text x="48" y="164" class="e">REQUIRES_NEW</text>
+        <text x="48" y="184" class="n">새 트랜잭션</text>
+        <text x="48" y="202" class="s">CollectUnitService</text>
+
+        <!-- Step 트랜잭션 -->
+        <rect x="240" y="56" width="816" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="256" y="85" class="k">execute() 한 번 · 단위 하나</text>
+        <line x1="1056" y1="48" x2="1056" y2="112" stroke="#bf4520" stroke-width="2"/>
+        <text x="1064" y="40" class="s" text-anchor="end" style="fill:#bf4520">COMMIT · unitIndex 저장</text>
+
+        <path d="M256 104 V151" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+        <path d="M1040 104 V151" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="1" stroke-dasharray="4,4"/>
+
+        <!-- 새 트랜잭션들 -->
+        <rect x="256" y="152" width="152" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="332" y="176" class="n" text-anchor="middle">collect_job 생성</text>
+        <text x="332" y="194" class="s" text-anchor="middle">INSERT · RUNNING</text>
+        <circle cx="332" cy="224" r="3" fill="#2d3142"/>
+        <text x="332" y="240" class="l" text-anchor="middle">COMMIT</text>
+
+        <rect x="424" y="152" width="152" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="500" y="176" class="n" text-anchor="middle">1페이지 적재</text>
+        <text x="500" y="194" class="s" text-anchor="middle">raw INSERT ≤1,000</text>
+        <circle cx="500" cy="224" r="3" fill="#2d3142"/>
+        <text x="500" y="240" class="l" text-anchor="middle">COMMIT</text>
+
+        <rect x="592" y="152" width="152" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="668" y="176" class="n" text-anchor="middle">2페이지 적재</text>
+        <text x="668" y="194" class="s" text-anchor="middle">raw INSERT ≤1,000</text>
+        <circle cx="668" cy="224" r="3" fill="#2d3142"/>
+        <text x="668" y="240" class="l" text-anchor="middle">COMMIT</text>
+
+        <rect x="760" y="152" width="104" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="812" y="176" class="n" text-anchor="middle">…</text>
+        <text x="812" y="194" class="s" text-anchor="middle">N페이지</text>
+        <circle cx="812" cy="224" r="3" fill="#2d3142"/>
+        <text x="812" y="240" class="l" text-anchor="middle">COMMIT</text>
+
+        <rect x="880" y="152" width="160" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="960" y="176" class="n" text-anchor="middle">collect_job 마감</text>
+        <text x="960" y="194" class="s" text-anchor="middle">SUCCESS · FAILED</text>
+        <circle cx="960" cy="224" r="3" fill="#2d3142"/>
+        <text x="960" y="240" class="l" text-anchor="middle">COMMIT</text>
+
+        <!-- 왜 -->
+        <line x1="48" y1="264" x2="1072" y2="264" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="294" class="n">예외가 나면</text>
+        <text x="240" y="294" class="k">이미 커밋된 collect_job · raw 페이지 · FAILED 기록이 그대로 남는다. Step 트랜잭션 하나로 묶으면 실패 기록까지 롤백된다.</text>
+        <text x="48" y="326" class="n">진행 중에는</text>
+        <text x="240" y="326" class="k">collect_job 이 RUNNING 으로 바로 보인다. 몇 페이지까지 들어왔는지도 밖에서 조회할 수 있다.</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><code>CollectUnitService</code> 는 생성자에서 <code>TransactionTemplate</code> 에 <code>PROPAGATION_REQUIRES_NEW</code> 를 걸어 두고, <code>insertJob</code> · <code>insertRawItems</code> · <code>finishJob</code> 을 각각 그 템플릿으로 실행합니다.</li>
+      <li>Step 트랜잭션이 실제로 지키는 건 <code>ExecutionContext</code>(<code>unitIndex</code>)와 Step 메타데이터뿐입니다.</li>
+      <li>batch 프로세스가 도중에 죽으면 Spring Batch 재시작(restart)을 쓰지 않습니다. 다음 기동 때 <code>CollectStartupRecovery</code> 가 RUNNING 요청·<code>collect_job</code>·JobExecution 을 FAILED 로 정리하고, 같은 범위로 다시 요청하면 새 Job 이 단위 #0 부터 받습니다. 반쯤 받은 단위는 FAILED 스냅샷이라 core 반영 대상이 아닙니다.</li>
+    </ul>
+  </section>
+
+  <!-- ⑤ 실패 -->
+  <section id="failure">
+    <h2><span class="no">05</span>실패하면</h2>
+    <p class="desc"><code>collect()</code> 는 대부분의 실패를 안에서 삼키고 <code>FAILED</code> 만 기록합니다. <b>일일 한도 초과만</b> 예외를 다시 던져 요청 전체를 멈춥니다.</p>
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 432" style="min-width:1120px" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="tasklet-failure-title tasklet-failure-desc">
+        <title id="tasklet-failure-title">단위 수집 결과에 따른 처리</title>
+        <desc id="tasklet-failure-desc">정상이면 collect_job SUCCESS 후 다음 단위로 간다. 건수 불일치·결과 코드 오류·재시도 소진 같은 일반 실패는 collect_job FAILED 후 다음 단위로 간다. 일일 한도 초과는 collect_job FAILED 후 예외를 다시 던져 Step 과 Job 이 FAILED 가 되고 남은 단위와 coreLoadStep 은 실행하지 않는다. 요청은 단위가 전부 SUCCESS 일 때만 DONE 이다.</desc>
+        <style>
+          .n{font:600 13px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#2d3142}
+          .sn{font:600 13px 'Geist Mono',ui-monospace,monospace;fill:#2d3142}
+          .s{font:400 10px 'Geist Mono',ui-monospace,monospace;fill:#4f5d75}
+          .e{font:500 8px 'Geist Mono',ui-monospace,monospace;letter-spacing:.18em;fill:#4f5d75}
+          .k{font:400 12px 'Geist','Noto Sans KR',system-ui,sans-serif;fill:#5a6580}
+        </style>
+        <defs>
+          <marker id="tf-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- 열 머리 -->
+        <text x="48" y="44" class="e">UNIT</text>
+        <text x="288" y="44" class="e">CAUSE</text>
+        <text x="552" y="44" class="e">COLLECT_JOB</text>
+        <text x="752" y="44" class="e">TASKLET · STEP</text>
+        <text x="968" y="44" class="e">COLLECT_REQUEST</text>
+
+        <!-- 화살표 -->
+        <path d="M216 216 H244 A8 8 0 0 0 252 208 V112 A8 8 0 0 1 260 104 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M216 216 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M216 216 H244 A8 8 0 0 1 252 224 V320 A8 8 0 0 0 260 328 H287" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 104 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 216 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M496 328 H551" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 104 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 216 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M696 328 H751" fill="none" stroke="#4f5d75" stroke-width="1" marker-end="url(#tf-arrow)"/>
+        <path d="M920 104 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+        <path d="M920 216 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+        <path d="M920 328 H967" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#tf-arrow)"/>
+
+        <!-- 시작 -->
+        <rect x="48" y="180" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="132" y="212" class="n" text-anchor="middle">collect(unit)</text>
+        <text x="132" y="230" class="s" text-anchor="middle">단위 하나</text>
+
+        <!-- 1행: 정상 -->
+        <rect x="288" y="68" width="208" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="300" y="96" class="n">정상</text>
+        <text x="300" y="116" class="s">loaded == totalCount</text>
+        <rect x="552" y="80" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="109" class="sn" text-anchor="middle">SUCCESS</text>
+        <rect x="752" y="68" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="764" y="96" class="n">다음 단위로</text>
+        <text x="764" y="116" class="s">CONTINUABLE</text>
+        <rect x="968" y="80" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="101" class="sn" text-anchor="middle">DONE</text>
+        <text x="1024" y="118" class="s" text-anchor="middle">전부 SUCCESS</text>
+
+        <!-- 2행: 일반 실패 -->
+        <rect x="288" y="180" width="208" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="300" y="204" class="n">일반 실패</text>
+        <text x="300" y="224" class="s">건수 불일치 · resultCode≠000</text>
+        <text x="300" y="240" class="s">재시도 3회 소진 · 4xx · 파싱</text>
+        <rect x="552" y="192" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="221" class="sn" text-anchor="middle">FAILED</text>
+        <rect x="752" y="180" width="168" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="764" y="208" class="n">다음 단위로</text>
+        <text x="764" y="228" class="s">예외를 삼킨다</text>
+        <rect x="968" y="192" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="213" class="sn" text-anchor="middle">FAILED</text>
+        <text x="1024" y="230" class="s" text-anchor="middle">실패 단위 집계</text>
+
+        <!-- 3행: 한도 초과 -->
+        <rect x="288" y="292" width="208" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="300" y="320" class="n">일일 한도 초과</text>
+        <text x="300" y="340" class="s">HTTP 429 · resultCode 22</text>
+        <rect x="552" y="304" width="144" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="624" y="333" class="sn" text-anchor="middle">FAILED</text>
+        <rect x="752" y="292" width="168" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="764" y="316" class="n">Step · Job 중단</text>
+        <text x="764" y="336" class="s">MOLIT-003 다시 던짐</text>
+        <text x="764" y="352" class="s">남은 단위·coreLoadStep 생략</text>
+        <rect x="968" y="304" width="112" height="48" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1024" y="325" class="sn" text-anchor="middle">FAILED</text>
+        <text x="1024" y="342" class="s" text-anchor="middle">원인 메시지</text>
+
+        <line x1="48" y1="388" x2="1072" y2="388" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="48" y="414" class="k">점선 = Job 이 끝난 뒤 CollectJobListener.afterJob → CollectRequestService.finish() 가 요청 상태를 정한다. 단위가 전부 SUCCESS 일 때만 DONE.</text>
+      </svg>
+    </div>
+    <ul class="points">
+      <li><code>collect()</code> 는 <code>"SUCCESS"</code> / <code>"FAILED"</code> 를 돌려주지만 Tasklet 은 이 값을 보지 않습니다. 일반 실패는 그 단위만 FAILED 로 남기고 다음 단위로 갑니다.</li>
+      <li>다만 <b>요청</b>은 끝에 <code>finish()</code> 가 <code>collect_job</code> 상태를 세어서, FAILED 단위가 하나라도 있으면 FAILED 가 됩니다. Job 은 COMPLETED 여도 요청은 FAILED 일 수 있습니다.</li>
+      <li>한도를 넘으면 남은 단위를 호출해 봐야 전부 실패하므로 바로 멈춥니다. 이미 받은 단위는 다음 요청의 coreLoadStep 이 core 에 반영합니다.</li>
+      <li>재시도(1s·2s·4s)는 <code>MolitApiClient</code> 안에서 한 페이지 단위로 일어납니다. 타임아웃·연결 오류·5xx 만 재시도하고, 4xx 는 바로 실패입니다.</li>
+    </ul>
+  </section>
+
+  <!-- ⑥ 코드 -->
+  <section id="notes">
+    <h2><span class="no">06</span>코드로 보기</h2>
+    <p class="desc">그림의 번호와 코드 줄을 맞춰 본 것. 파일은 <code>ziplog-batch/src/main/java/com/ziplog/batch/collect/job/CollectUnitTasklet.java</code>.</p>
+<pre><code>public RepeatStatus execute(StepContribution contribution, ChunkContext chunkContext) {
+    StepExecution stepExecution = contribution.getStepExecution();
+    long requestId = stepExecution.getJobExecution().getJobParameters()
+            .getLong(CollectJobConfig.PARAM_REQUEST_ID);                <span class="cm">// 01 requestId</span>
+    ExecutionContext context = stepExecution.getExecutionContext();
+    int index = context.getInt(UNIT_INDEX, 0);                          <span class="cm">// 02 진행 위치</span>
+
+    List&lt;CollectUnit&gt; units = collectRequestService.getRequest(requestId).toUnits();  <span class="cm">// 03 펼치기</span>
+    if (index &gt;= units.size()) {
+        return RepeatStatus.FINISHED;                                   <span class="cm">// 다 했나? YES</span>
+    }
+
+    collectUnitService.collect(units.get(index), requestId,
+            stepExecution.getJobExecution().getId());                   <span class="cm">// 04 수집 (한도 초과면 예외)</span>
+    context.putInt(UNIT_INDEX, index + 1);                              <span class="cm">// 05 진행 위치 +1</span>
+    contribution.incrementWriteCount(1);
+    return index + 1 &lt; units.size()
+            ? RepeatStatus.CONTINUABLE                                  <span class="cm">// 남았나? → 다시 호출</span>
+            : RepeatStatus.FINISHED;                                    <span class="cm">// → coreLoadStep</span>
+}</code></pre>
+    <ul class="points">
+      <li>단위 수집: <code>service/CollectUnitService.java</code> · API 호출과 재시도: <code>client/MolitApiClient.java</code> · SQL: <code>resources/mapper/collect/CollectMapper.xml</code> (<code>insertJob</code>, <code>insertRawItems</code>, <code>finishJob</code>)</li>
+      <li>Job 조립: <code>job/CollectJobConfig.java</code> (<code>.start(collectStep).next(coreLoadStep)</code>) · 요청 상태: <code>job/CollectJobListener.java</code></li>
+    </ul>
+  </section>
+
+  <footer>
+    원문: <a href="../sdd/003-collect-pipeline.md">SDD-003 수집 파이프라인</a> (D3·D4·D9·D10) ·
+    <a href="batch-pipeline.html">수집 배치는 이렇게 돈다</a> ·
+    <a href="batch-deep-dive.html">수집 배치, 왜 이렇게 만들었나</a>
+  </footer>
+</div>
+</body>
+</html>

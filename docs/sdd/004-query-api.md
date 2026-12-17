@@ -48,6 +48,8 @@
 
 ## 3. 패키지·클래스 구성 (`com.ziplog.api`)
 
+> 그림으로 보기: [`docs/diagrams/api-request-flow.html`](../diagrams/api-request-flow.html) (계층 · 화면별 API · 동 상세 시퀀스), GitHub 에서는 [`docs/diagrams/README.md`](../diagrams/README.md)
+
 ```
 com.ziplog.api
 ├── region          # 4.1~4.7  /api/regions/**

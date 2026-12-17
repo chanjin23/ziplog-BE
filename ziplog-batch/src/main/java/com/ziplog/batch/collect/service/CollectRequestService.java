@@ -47,9 +47,10 @@ public class CollectRequestService {
     public Optional<CollectRequest> register(CollectRequestCreateRequestDto dto) {
         boolean scheduled = SOURCE_SCHEDULED.equals(dto.source());
         List<MolitApiType> types = validateTypes(dto.dataTypes());
-        List<String> sggCds = resolveSggCds(dto.sggCds());
+        List<String> sggCds = resolveSggCds(dto.sggCds());   // 비어 있으면 수집 대상 구 전체
         validateRange(types, dto.fromYm(), dto.toYm());
 
+        // 단위 수 = 종류 × 구 × 월. 수동 요청만 한도로 막는다 (API 일일 트래픽 보호)
         int months = (int) (dto.fromYm().until(dto.toYm(), ChronoUnit.MONTHS) + 1);
         int unitCount = types.size() * sggCds.size() * months;
         if (!scheduled && unitCount > properties.maxUnitsPerRequest()) {
@@ -57,7 +58,9 @@ public class CollectRequestService {
                     "단위 " + unitCount + "개 > 한도 " + properties.maxUnitsPerRequest() + "개");
         }
 
+        // advisory lock 으로 등록을 한 줄로 세운다: 겹침 검사와 INSERT 사이에 다른 등록이 끼지 않게
         collectMapper.lockRequestRegister();
+        // 진행 중(PENDING·RUNNING) 요청과 종류·구·기간이 하나라도 겹치면 같은 단위를 두 번 받게 된다
         if (collectMapper.countOverlappedRequests(types, sggCds, dto.fromYm(), dto.toYm()) > 0) {
             if (scheduled) {
                 log.warn("정기 수집 건너뜀: 진행 중 요청과 범위가 겹침 ({}~{})", dto.fromYm(), dto.toYm());
@@ -113,9 +116,10 @@ public class CollectRequestService {
         long success = counts.getOrDefault("SUCCESS", 0L);
         long failed = counts.getOrDefault("FAILED", 0L);
 
+        // Job 이 COMPLETED 여도 FAILED 단위가 있으면 요청은 FAILED. 전부 SUCCESS 일 때만 DONE
         String errorMessage = null;
         if (jobFailureMessage != null) {
-            errorMessage = jobFailureMessage;
+            errorMessage = jobFailureMessage;   // 한도 초과 등으로 Job 자체가 실패
         } else if (failed > 0 || success != request.unitCount()) {
             errorMessage = "실패 단위 " + failed + "개, 성공 " + success + "/" + request.unitCount();
         }

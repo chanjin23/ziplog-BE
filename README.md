@@ -88,7 +88,7 @@ Successfully applied 22 migrations to schema "public", now at version v22
 - 법정동코드 5자리: 10자리 법정동코드의 앞 5자리 = 시군구 단위 (API `LAWD_CD`, 예: `11680` 강남구). `core.region` 에 있는 코드만 받는다. `ALL` 은 `core.region` 에서 사용 중(enabled)인 구 전체
 - 종류: `APT_TRADE, APT_RENT, RH_TRADE, RH_RENT, OFFI_TRADE, OFFI_RENT`. 한 요청은 단위(종류 × 구 × 월) 1,000개까지
 - 진행 중 요청과 범위가 겹치면 거절된다. 결과는 `raw.collect_request`(요청), `raw.collect_job`(단위) 에서 본다
-- 수집이 끝나면 같은 Job 의 `applyStep` 이 core 에 반영한다 (`core.building / trade / rent`). 단위별 반영 건수는 `raw.collect_job.core_loaded_count`, 변환 불가로 버린 행 = `loaded_count - core_loaded_count` (SDD-003 §10)
+- 수집이 끝나면 같은 Job 의 `coreLoadStep` 이 core 에 반영한다 (`core.building / trade / rent`). 단위별 반영 건수는 `raw.collect_job.core_loaded_count`, 변환 불가로 버린 행 = `loaded_count - core_loaded_count` (SDD-003 §10)
 - **API 당 일일 10,000건 한도**가 있다. 등록 로그의 "예상 호출 수" 를 확인한다
 
 두 앱 모두 레포 루트의 `.env` 를 읽는다 (`bootRun` 작업 디렉터리가 루트로 고정돼 있다).
@@ -145,6 +145,7 @@ docker compose -f deploy/compose.yaml --env-file .env --profile public up -d --b
 
 - 설계 문서: [SDD 목록](docs/sdd/README.md) — DB [001](docs/sdd/001-db-modeling.md)·[002](docs/sdd/002-housing-type-expansion.md), 수집 [003](docs/sdd/003-collect-pipeline.md)
 - ERD: [docs/erd/README.md](docs/erd/README.md)
+- 흐름 그림 (배치·API): [docs/diagrams/README.md](docs/diagrams/README.md)
 
 ## 프로젝트 구조
 
@@ -157,6 +158,7 @@ ziplog-BE
 │   ├── sdd/                             # 설계 문서 (SDD-001~)
 │   └── erd/README.md                    # Mermaid ERD (scripts/gen_erd.py 로 생성)
 ├── scripts/gen_erd.py                   # DB 메타데이터 → docs/erd 재생성
+├── scripts/export_diagrams.py           # docs/diagrams/*.html → svg/ 추출
 ├── ziplog-db                            # Flyway 마이그레이션 SQL 만 (실행 코드 없음)
 │   └── src/main/resources/db/migration/V1__ ~ V21__*.sql
 ├── ziplog-api                           # 실행 앱: 조회 API (Web MVC + JPA), migrate 안 함

@@ -41,12 +41,14 @@ public class MolitXmlParser {
             Integer totalCount = null;
             List<Map<String, String>> items = new ArrayList<>();
 
+            // 문서를 위에서부터 한 번 훑으며 여는 태그만 본다. 필요한 태그만 골라 읽고 나머지는 건너뛴다
             while (reader.hasNext()) {
                 if (reader.next() != XMLStreamConstants.START_ELEMENT) {
                     continue;
                 }
                 switch (reader.getLocalName()) {
                     case "item" -> items.add(readItem(reader));
+                    // 오른쪽 이름은 인증키 오류 같은 게이트웨이 오류 응답(<OpenAPI_ServiceResponse>)의 태그
                     case "resultCode", "returnReasonCode" -> resultCode = reader.getElementText().trim();
                     case "resultMsg", "returnAuthMsg" -> resultMsg = reader.getElementText().trim();
                     case "totalCount" -> totalCount = parseCount(reader.getElementText());

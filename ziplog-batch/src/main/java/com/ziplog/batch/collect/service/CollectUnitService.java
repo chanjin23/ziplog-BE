@@ -49,22 +49,26 @@ public class CollectUnitService {
      * @return SUCCESS / FAILED. 일일 한도 초과면 단위를 FAILED 로 기록한 뒤 MOLIT-003 예외를 다시 던진다 (D9)
      */
     public String collect(CollectUnit unit, long requestId, Long jobExecutionId) {
+        // 단위 기록(collect_job)을 RUNNING 으로 먼저 커밋한다. 이 단위의 raw 행은 모두 이 id 를 가진다
         long collectJobId = newTransaction.execute(status -> collectMapper.insertJob(unit, requestId, jobExecutionId));
         Progress progress = new Progress();
         try {
+            // 1페이지의 totalCount 로 전체 페이지 수를 정한다
             MolitPage first = fetch(unit, 1, progress);
             if (first.totalCount() == null) {
                 throw new GlobalException(ErrorCode.MOLIT_API_PARSE_FAILED, "totalCount 없음");
             }
             progress.totalCount = first.totalCount();
             int numOfRows = properties.numOfRows();
-            int pages = (progress.totalCount + numOfRows - 1) / numOfRows;
+            int pages = (progress.totalCount + numOfRows - 1) / numOfRows;   // 올림 나눗셈
 
+            // 페이지마다 받자마자 raw 에 넣고 커밋한다 (1페이지는 이미 받았다)
             load(unit, collectJobId, 1, first, progress);
             for (int pageNo = 2; pageNo <= pages; pageNo++) {
                 load(unit, collectJobId, pageNo, fetch(unit, pageNo, progress), progress);
             }
 
+            // 건수 검증: 하나라도 빠지면 불완전한 스냅샷이라 FAILED (core 반영 대상이 아니다)
             String status = progress.loaded == progress.totalCount ? STATUS_SUCCESS : STATUS_FAILED;
             String error = STATUS_SUCCESS.equals(status) ? null
                     : "적재 " + progress.loaded + "건 ≠ totalCount " + progress.totalCount;
@@ -72,6 +76,7 @@ public class CollectUnitService {
             log.info("[{}] 총 {}건 중 {}건 적재 ({}페이지)", unit, progress.totalCount, progress.loaded, progress.pages);
             return status;
         } catch (GlobalException e) {
+            // 실패해도 FAILED 기록은 따로 커밋돼 남는다. 한도 초과만 다시 던져 요청 전체를 멈춘다
             finish(collectJobId, STATUS_FAILED, progress, e.getMessage());
             if (e.getErrorCode() == ErrorCode.MOLIT_API_QUOTA_EXCEEDED) {
                 log.error("[{}] 일일 호출 한도 초과로 요청 중단", unit);
@@ -91,6 +96,7 @@ public class CollectUnitService {
         MolitPage page = molitApiClient.fetchPage(unit.apiType(), unit.lawdCd(), unit.dealYmd(), pageNo);
         progress.resultCode = page.resultCode();
         progress.resultMsg = page.resultMsg();
+        // 오류도 HTTP 200 + XML 본문으로 온다. 헤더 resultCode 를 봐야 "거래 0건"과 실패를 구분한다
         if (!page.isSuccess()) {
             throw new GlobalException(ErrorCode.MOLIT_API_RESULT_ERROR,
                     pageNo + "페이지 resultCode=" + page.resultCode() + " " + page.resultMsg());
@@ -103,12 +109,14 @@ public class CollectUnitService {
         if (page.items().isEmpty()) {
             return;
         }
-        // 응답에 없는 필드는 NULL
+        // item(Map) → raw 컬럼 순서의 값 목록. 응답에 없는 필드는 NULL
         List<String> fields = unit.apiType().getFields();
         List<List<String>> rows = page.items().stream()
                 .map(item -> fields.stream().map(item::get).toList())
                 .toList();
+        // item_no = (pageNo-1) × numOfRows + 페이지 안 순번(1부터)
         int startItemNo = (pageNo - 1) * properties.numOfRows() + 1;
+        // 페이지 하나 = 다중 VALUES INSERT 한 문장, 새 트랜잭션으로 바로 커밋
         Integer inserted = newTransaction.execute(status ->
                 collectMapper.insertRawItems(unit.apiType(), collectJobId, startItemNo, rows));
         progress.loaded += inserted == null ? 0 : inserted;

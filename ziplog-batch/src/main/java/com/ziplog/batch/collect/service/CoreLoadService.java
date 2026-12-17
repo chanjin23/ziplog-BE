@@ -2,8 +2,8 @@ package com.ziplog.batch.collect.service;
 
 import com.ziplog.batch.collect.client.MolitApiType;
 import com.ziplog.batch.collect.dto.CollectUnit;
-import com.ziplog.batch.collect.dto.CoreApplyTarget;
-import com.ziplog.batch.collect.mapper.CoreApplyMapper;
+import com.ziplog.batch.collect.dto.CoreLoadTarget;
+import com.ziplog.batch.collect.mapper.CoreLoadMapper;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,13 +18,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Slf4j
 @Service
-public class CoreApplyService {
+public class CoreLoadService {
 
-    private final CoreApplyMapper coreApplyMapper;
+    private final CoreLoadMapper coreLoadMapper;
     private final TransactionTemplate newTransaction;
 
-    public CoreApplyService(CoreApplyMapper coreApplyMapper, PlatformTransactionManager transactionManager) {
-        this.coreApplyMapper = coreApplyMapper;
+    public CoreLoadService(CoreLoadMapper coreLoadMapper, PlatformTransactionManager transactionManager) {
+        this.coreLoadMapper = coreLoadMapper;
         this.newTransaction = new TransactionTemplate(transactionManager);
         this.newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -34,15 +34,15 @@ public class CoreApplyService {
      */
     @Transactional(readOnly = true)
     public Optional<CollectUnit> findNextPendingUnit(CollectUnit after) {
-        return coreApplyMapper.findNextPendingUnit(after);
+        return coreLoadMapper.findNextPendingUnit(after);
     }
 
     /**
      * @return 반영(또는 표시)에 성공하면 true. 실패하면 롤백하고 false — 단위는 대기로 남는다 (D23)
      */
-    public boolean apply(CollectUnit unit) {
+    public boolean load(CollectUnit unit) {
         try {
-            newTransaction.executeWithoutResult(status -> applyInTransaction(unit));
+            newTransaction.executeWithoutResult(status -> loadInTransaction(unit));
             return true;
         } catch (RuntimeException e) {
             log.error("[{}] core 반영 실패", unit, e);
@@ -50,33 +50,40 @@ public class CoreApplyService {
         }
     }
 
-    private void applyInTransaction(CollectUnit unit) {
+    private void loadInTransaction(CollectUnit unit) {
         // 대기 job 이 있는 단위라 SUCCESS job 이 반드시 있다
-        CoreApplyTarget target = coreApplyMapper.findLatestSuccessJob(unit).orElseThrow();
+        CoreLoadTarget target = coreLoadMapper.findLatestSuccessJob(unit).orElseThrow();
+        // core 는 가장 최근 SUCCESS 스냅샷 하나로만 만든다. 이미 반영된 스냅샷이면 다시 넣지 않는다
         if (!target.applied()) {
             replace(unit, target);
         }
-        int superseded = coreApplyMapper.markSuperseded(unit);
+        // 그보다 오래된 SUCCESS 스냅샷은 넣지 않고 반영 표시만 해서 대기 목록에서 뺀다
+        int superseded = coreLoadMapper.markSuperseded(unit);
         if (superseded > 0) {
             log.info("[{}] 최신이 아닌 수집 job {}건은 반영 표시만 함", unit, superseded);
         }
     }
 
     // building upsert → apt_seq·road_nm → core DELETE → INSERT … SELECT → 반영 표시 (§10.3)
-    private void replace(CollectUnit unit, CoreApplyTarget target) {
+    private void replace(CollectUnit unit, CoreLoadTarget target) {
         MolitApiType type = unit.apiType();
         long collectJobId = target.collectJobId();
 
-        coreApplyMapper.upsertBuildings(unit, collectJobId);
+        // 1. 거래가 참조할 건물을 먼저 만든다 (자연키로 upsert)
+        coreLoadMapper.upsertBuildings(unit, collectJobId);
+        // 2. 건물 일련번호(aptSeq)·도로명은 아파트 전월세 응답에만 있다
         if (type == MolitApiType.APT_RENT) {
-            coreApplyMapper.fillAptSeqAndRoadNm(unit, collectJobId);
+            coreLoadMapper.fillAptSeqAndRoadNm(unit, collectJobId);
         }
-        coreApplyMapper.deleteCore(unit);
+        // 3. (유형, 구, 월) 거래를 통째로 지우고 4. raw 를 변환해 다시 넣는다 (delete → insert 교체)
+        coreLoadMapper.deleteCore(unit);
         int coreLoaded = type.isTrade()
-                ? coreApplyMapper.insertTrades(unit, collectJobId)
-                : coreApplyMapper.insertRents(unit, collectJobId);
-        coreApplyMapper.markApplied(collectJobId, coreLoaded);
+                ? coreLoadMapper.insertTrades(unit, collectJobId)
+                : coreLoadMapper.insertRents(unit, collectJobId);
+        // 5. 반영 표시 (core_applied_at). 여기까지 한 트랜잭션이라 반쯤 지워진 달이 보이지 않는다
+        coreLoadMapper.markApplied(collectJobId, coreLoaded);
 
+        // 필수값이 비었거나 변환할 수 없는 행, 다른 달 거래는 INSERT … SELECT 에서 빠진다 (§10.4). 그 차이를 로그로
         int skipped = target.loadedCount() - coreLoaded;
         if (skipped > 0) {
             log.warn("[{}] raw {}건 → core {}건 (변환 불가 {}건 제외, collectJobId={})", unit, target.loadedCount(),

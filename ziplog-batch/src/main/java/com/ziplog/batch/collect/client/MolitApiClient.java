@@ -35,19 +35,23 @@ public class MolitApiClient {
     public MolitPage fetchPage(MolitApiType type, String lawdCd, String dealYm, int pageNo) {
         URI uri = buildUri(type, lawdCd, dealYm, pageNo);
         int maxRetries = properties.retry().maxRetries();
+        // 성공하거나 재시도할 수 없는 오류가 날 때까지 반복
         for (int attempt = 0; ; attempt++) {
             try {
                 MolitPage page = molitXmlParser.parse(call(uri));
+                // 한도 초과는 HTTP 200 + resultCode 22 로도 온다
                 if (page.isQuotaExceeded()) {
                     throw new GlobalException(ErrorCode.MOLIT_API_QUOTA_EXCEEDED, page.resultMsg());
                 }
-                return page;
+                return page;   // resultCode 가 다른 오류면 호출한 쪽이 판단한다
             } catch (HttpClientErrorException e) {
+                // 4xx 는 다시 불러도 같으니 재시도하지 않는다
                 if (e.getStatusCode().isSameCodeAs(HttpStatus.TOO_MANY_REQUESTS)) {
                     throw new GlobalException(ErrorCode.MOLIT_API_QUOTA_EXCEEDED, "HTTP 429", e);
                 }
                 throw new GlobalException(ErrorCode.MOLIT_API_CALL_FAILED, "HTTP " + e.getStatusCode().value(), e);
             } catch (ResourceAccessException | HttpServerErrorException e) {
+                // 타임아웃·연결 오류·5xx 는 일시적일 수 있어 지수 백오프로 재시도 (1s → 2s → 4s)
                 if (attempt >= maxRetries) {
                     throw new GlobalException(ErrorCode.MOLIT_API_CALL_FAILED,
                             "재시도 " + maxRetries + "회 후 실패: " + e.getMessage(), e);
