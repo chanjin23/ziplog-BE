@@ -124,7 +124,7 @@ docker compose up -d
 
 ## 배포
 
-운영은 OCI 서버 1대에 `deploy/compose.yaml` (db·batch·api·nginx·certbot) 로 띄우고 nginx 가 80/443 을 직접 받는다 (`https://161-33-29-65.sslip.io`). 절차는 [`docs/sdd/005-deploy.md`](docs/sdd/005-deploy.md) §5.
+운영은 OCI 서버 1대에 `deploy/compose.yaml` (db·batch·api·nginx·certbot) 로 띄우고 nginx 가 80/443 을 직접 받는다 (`https://161-33-29-65.sslip.io`). 따라 하는 순서(서버 준비 → 적재·백필 → 외부 공개 → 프론트 연결 → 운영·문제 해결)는 [`docs/deploy-guide.md`](docs/deploy-guide.md), 설계 결정은 [`docs/sdd/005-deploy.md`](docs/sdd/005-deploy.md).
 
 ```bash
 # 서버 레포 루트에서
